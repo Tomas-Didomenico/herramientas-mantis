@@ -1,0 +1,121 @@
+HERRAMIENTAS MANTIS
+===================
+
+ActualizadorBases.exe
+---------------------
+Al abrirlo pregunta qué hacer:
+   1. Restaurar bases                            → submenú A
+   2. Actualizar bases del servidor              → submenú B
+   3. Configuración (rutas y conexión a SQL)
+   4. Salir
+
+A) Restaurar bases (submenú)
+
+A1) Un cliente desde Dropbox (Comun + ContAgro, último backup)
+   1. Pide el número de cliente (47 o 0047).
+   2. Busca en %USERPROFILE%\Dropbox los backups más recientes de Mantis_Comun_NNNN y de cada Mantis_ContAgro_NNNN_EEEE
+      (.zip, .bck o .bak; con fecha al principio o al final del nombre).
+   3. Pregunta qué ContAgro restaurar (Enter = 1, 0 = ninguna).
+   4. Copia los backups a C:\Bases Clientes\NNNN, los descomprime y restaura Mantis_Comun_NNNN y Mantis_ContAgro_NNNN_EEEE
+      (si ya existen se reemplazan; si ya estaban copiados no se vuelven a bajar).
+   5. Actualiza las bases restauradas (ver "Actualización") y recrea en la ContAgro las vistas de la Comun.
+
+A2) Una base desde la carpeta local
+   Usa la "Carpeta de bases locales" de Configuración (si no está cargada, ofrece abrir la configuración).
+   1. Busca en esa carpeta (y subcarpetas) los .zip/.bck/.bak con nombre de Mantis y los lista:
+        Cliente 0047  ContAgro 2   23/11/2026 00:00   9.75 MiB  0047\Mantis_ContAgro_0047_0002_20261123_000002.zip
+      Escribí para filtrar (ej: 0047, contagro) y elegí uno.
+   2. Por el nombre sabe a qué base va:
+        ...Mantis_Comun_NNNN...        → Mantis_Comun_NNNN
+        ...Mantis_ContAgro_NNNN_EEEE... → Mantis_ContAgro_NNNN_EEEE  (EEEE = número de ContAgro)
+      Los archivos con otro nombre se ignoran (se avisa cuántos).
+   3. Muestra el resumen (si la base existe se reemplaza), pide confirmación, copia el backup a
+      C:\Bases Clientes\NNNN si hace falta, lo descomprime y lo restaura.
+   4. Control: antes de restaurar lee qué base trae el backup por dentro. Si el nombre dice Comun y adentro
+      hay una ContAgro (o al revés) avisa y no restaura salvo que lo confirmes.
+   5. Actualización con el último script, según Configuración → "Actualizar al restaurar local":
+        - preguntar  (por defecto): en el resumen pregunta "¿Actualizar ... con el último script?" (Enter = sí).
+                                    Con --si no pregunta y actualiza.
+        - automático: actualiza siempre sin preguntar.
+      --sin-actualizar la saltea en cualquier caso.
+      Siempre (actualice o no) recrea las vistas: si es una Comun, en las ContAgro de ese cliente;
+      si es una ContAgro, sus vistas de la Comun.
+
+B) Actualizar bases del servidor (submenú)
+   Siempre muestra las bases elegidas con su versión actual y la objetivo (ej: v1995 → v2043 / v59 al día),
+   pide confirmación, actualiza (Comun primero) y saltea las que ya están al día. Recrea las vistas de la
+   Comun en cada ContAgro que se actualizó o cuya Comun se actualizó.
+
+   B1) Todas las bases del servidor   (reemplaza a ActualizarMantisComun.bat / ActualizarMantisContagro.bat)
+   B2) Todas las bases de un cliente  Lista los clientes que tienen bases en el servidor
+                                      (ej: "Cliente 0047   1 Comun + 1 ContAgro   (1 para actualizar)");
+                                      escribí para filtrar y elegí uno.
+   B3) Una sola base                  Primero elegís el cliente de la misma lista y después la base de ese
+                                      cliente. Si es una Comun, también se recrean las vistas en las ContAgro
+                                      de ese cliente (aunque no se les corra el script).
+
+Actualización
+   Usa el último ActualizacionComun.sql (para la Comun) y el último Actualizacion.sql (para la ContAgro) de
+   C:\mantis\desarrollo\MantisNet.Databases: la carpeta de número más alto que tenga el script acumulado.
+   Si la base ya está en esa versión o una mayor (GEN_VERSIONCOMUN / Gen_Version), se saltea.
+   Si un script falla se informa archivo, lote y línea del error y se sigue con las demás bases.
+
+Configuración (opción 3 del menú, o ActualizadorBases.exe --config)
+   Permite cambiar y guardar:
+     - Carpeta de Dropbox              (por defecto %USERPROFILE%\Dropbox)
+     - Carpeta donde copiar backups    (por defecto C:\Bases Clientes)
+     - Carpeta de bases locales        (para "Restaurar una base desde la carpeta local"; sin valor por defecto)
+     - Carpeta de scripts              (por defecto C:\mantis\desarrollo\MantisNet.Databases)
+     - Actualizar al restaurar local   preguntar (por defecto) o automático
+     - Servidor SQL                   (por defecto .\MANTIS2019 = instancia local de este equipo)
+     - Autenticación: Windows (usuario actual) o SQL Server (usuario y contraseña)
+   Tiene "Probar conexión" y "Restablecer valores por defecto".
+
+   Se guarda en ActualizadorBases.toml, al lado del .exe (sigue siendo portable: se copian los dos juntos).
+   La contraseña se guarda cifrada con DPAPI de Windows: solo la puede leer el mismo usuario en el mismo
+   equipo. Si copiás el .toml a otra PC, volvé a cargar la contraseña desde el menú.
+
+   También se puede editar a mano (rutas entre comillas simples):
+
+     dropbox = 'C:\Users\yo\Dropbox'
+     destino = 'D:\Bases Clientes'
+     backups_locales = 'D:\Backups Mantis'
+     scripts = 'C:\mantis\desarrollo\MantisNet.Databases'
+     actualizar_al_restaurar_local = "preguntar"   # o "automatico"
+
+     [sql]
+     servidor = 'SERVIDOR\MANTIS2019'
+     autenticacion = "sql"          # o "windows"
+     usuario = "sa"
+     contrasenia = 'mi_clave'       # texto plano: al guardar desde el menú se reemplaza por la versión cifrada
+
+   Prioridad: parámetros de línea de comando > variables de entorno > ActualizadorBases.toml > por defecto.
+
+Opciones:
+  --config           abre la configuración
+  --cliente N        A1 sin preguntar el cliente
+  --restaurar-local  A2: elegir un backup de la carpeta de bases locales
+  --archivo RUTA     A2 con ese archivo (Comun o ContAgro según el nombre)
+  --carpeta-local RUTA  carpeta de bases locales para esta ejecución. Variable: MANTIS_BACKUPS_LOCALES
+  --contagro N       no pregunta la ContAgro (0 = ninguna)
+  --todas                  B1: todas las bases del servidor
+  --actualizar-cliente N   B2: todas las bases del cliente N
+  --base NOMBRE            B3: una sola base (ej: --base Mantis_ContAgro_0047_0002)
+  --si               no pide confirmación
+  --servidor X       instancia SQL (por defecto .\MANTIS2019 = instancia local de este equipo; acepta EQUIPO\INST,PUERTO). Variable: MANTIS_SQL_SERVER
+  --dropbox RUTA     carpeta de Dropbox. Variable: MANTIS_DROPBOX
+  --destino RUTA     carpeta de backups (por defecto C:\Bases Clientes). Variable: MANTIS_BASES_CLIENTES
+  --scripts RUTA     carpeta MantisNet.Databases. Variable: MANTIS_SCRIPTS
+  --sin-actualizar   A1 / A2: solo restaura, no ejecuta los scripts
+
+Ejemplos:
+  ActualizadorBases.exe --cliente 47 --contagro 1
+  ActualizadorBases.exe --archivo "C:\Bases Clientes\0047\Mantis_ContAgro_0047_0002_20261123_000002.zip"
+  ActualizadorBases.exe --actualizar-cliente 47
+  ActualizadorBases.exe --base Mantis_Comun_0122
+  ActualizadorBases.exe --todas --si
+
+Para instancias locales lee el puerto del registro (no necesita SQL Server Browser).
+Para restaurar, el login SQL necesita rol sysadmin o dbcreator.
+
+Código fuente: carpeta actualizador-bases (Rust). Compilar con:  cargo build --release

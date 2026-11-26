@@ -1,0 +1,13 @@
+# Compilación de Rust
+target/
+
+# Binarios y paquetes (se generan con cargo build --release)
+*.exe
+*.zip
+*.pdb
+
+# Configuración local de cada usuario (rutas y contraseña cifrada con DPAPI)
+ActualizadorBases.toml
+
+# Archivos parciales de copias/extracciones
+*.parcial
