@@ -13,6 +13,7 @@ dependencies = [
  "indicatif",
  "regex",
  "serde",
+ "tempfile",
  "tiberius",
  "tokio",
  "tokio-util",

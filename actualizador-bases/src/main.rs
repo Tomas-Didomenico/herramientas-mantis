@@ -733,7 +733,7 @@ async fn modo_restaurar_local(
             }
             if lista.is_empty() {
                 bail!(
-                    "No hay backups de Mantis en {} (archivos .zip/.bck/.bak llamados Mantis_Comun_NNNN... o Mantis_ContAgro_NNNN_EEEE...).",
+                    "No hay backups de Mantis en {} (archivos sin extensión o .zip/.bck/.bak llamados Mantis_Comun_NNNN... o Mantis_ContAgro_NNNN_EEEE...).",
                     carpeta.display()
                 );
             }
