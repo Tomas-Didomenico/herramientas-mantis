@@ -14,7 +14,7 @@ A) Restaurar bases (submenú)
 A1) Un cliente desde Dropbox (Comun + ContAgro, último backup)
    1. Pide el número de cliente (47 o 0047).
    2. Busca en %USERPROFILE%\Dropbox los backups más recientes de Mantis_Comun_NNNN y de cada Mantis_ContAgro_NNNN_EEEE
-      (.zip, .bck o .bak; con fecha al principio o al final del nombre).
+      (.zip, .bck, .bak o sin extensión; con fecha al principio o al final del nombre).
    3. Pregunta qué ContAgro restaurar (Enter = 1, 0 = ninguna).
    4. Copia los backups a C:\Bases Clientes\NNNN, los descomprime y restaura Mantis_Comun_NNNN y Mantis_ContAgro_NNNN_EEEE
       (si ya existen se reemplazan; si ya estaban copiados no se vuelven a bajar).
@@ -22,7 +22,7 @@ A1) Un cliente desde Dropbox (Comun + ContAgro, último backup)
 
 A2) Una base desde la carpeta local
    Usa la "Carpeta de bases locales" de Configuración (si no está cargada, ofrece abrir la configuración).
-   1. Busca en esa carpeta (y subcarpetas) los .zip/.bck/.bak con nombre de Mantis y los lista:
+   1. Busca en esa carpeta (y subcarpetas) los backups sin extensión o .zip/.bck/.bak con nombre de Mantis y los lista:
         Cliente 0047  ContAgro 2   23/11/2026 00:00   9.75 MiB  0047\Mantis_ContAgro_0047_0002_20261123_000002.zip
       Escribí para filtrar (ej: 0047, contagro) y elegí uno.
    2. Por el nombre sabe a qué base va:

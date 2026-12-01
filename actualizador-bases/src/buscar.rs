@@ -4,7 +4,7 @@
 //!   20261113_071131_Mantis_Comun_0047.zip            (backup automático / manual)
 //!   20261112_071107_Mantis_ContAgro_0047_0001.zip
 //!   Mantis_Comun_0001_20260913_000002.zip            (variante con fecha al final)
-//! y pueden venir como .zip (con un .bck adentro) o directamente .bck / .bak.
+//! y pueden venir como .zip (con un backup adentro), .bck / .bak o sin extensión.
 //! Del nombre se saca: cliente (NNNN), tipo (Comun / ContAgro) y número de ContAgro (EEEE).
 
 use std::collections::BTreeMap;
@@ -67,15 +67,18 @@ fn regex_backup() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)^(?:(\d{8})_(\d{6})_)?Mantis_(Comun|ContAgro)_(\d{4})(?:_(\d{4}))?(?:_(\d{8})_(\d{6}))?\.(zip|bck|bak)$",
+            r"(?i)^(?:(\d{8})_(\d{6})_)?Mantis_(Comun|ContAgro)_(\d{4})(?:_(\d{4}))?(?:_(\d{8})_(\d{6}))?(?:\.(zip|bck|bak))?$",
         )
         .expect("regex válida")
     })
 }
 
-fn es_extension_backup(nombre: &str) -> bool {
+fn es_candidato_backup(nombre: &str) -> bool {
     let n = nombre.to_ascii_lowercase();
-    n.ends_with(".zip") || n.ends_with(".bck") || n.ends_with(".bak")
+    n.ends_with(".zip")
+        || n.ends_with(".bck")
+        || n.ends_with(".bak")
+        || (Path::new(nombre).extension().is_none() && n.contains("mantis_"))
 }
 
 /// Interpreta el nombre de un archivo de backup. `None` si no sigue la convención de Mantis
@@ -110,7 +113,7 @@ fn interpretar(nombre: &str, ruta: PathBuf, meta: &std::fs::Metadata) -> Option<
 }
 
 /// Recorre `carpeta` y devuelve los backups reconocidos (filtrando por cliente si se indica)
-/// y los archivos .zip/.bck/.bak cuyo nombre no se pudo interpretar.
+/// y los candidatos (.zip/.bck/.bak o Mantis sin extensión) cuyo nombre no se pudo interpretar.
 fn escanear(carpeta: &Path, cliente: Option<&str>, donde: &str) -> (Vec<Backup>, Vec<PathBuf>) {
     let spinner = ProgressBar::new_spinner();
     spinner.set_style(
@@ -145,7 +148,7 @@ fn escanear(carpeta: &Path, cliente: Option<&str>, donde: &str) -> (Vec<Backup>,
             continue;
         }
         let nombre = entrada.file_name().to_string_lossy().into_owned();
-        if !es_extension_backup(&nombre) {
+        if !es_candidato_backup(&nombre) {
             continue;
         }
         let Ok(meta) = entrada.metadata() else { continue };
@@ -153,7 +156,7 @@ fn escanear(carpeta: &Path, cliente: Option<&str>, donde: &str) -> (Vec<Backup>,
             Some(b) if cliente.map_or(true, |c| b.cliente == c) => backups.push(b),
             Some(_) => {}
             // Los .zip sueltos son muy comunes en Dropbox: solo se informan los .bck/.bak
-            // o los zip que mencionan "Mantis" en el nombre.
+            // o los archivos que mencionan "Mantis" en el nombre.
             None if cliente.is_none()
                 && (!nombre.to_ascii_lowercase().ends_with(".zip")
                     || nombre.to_ascii_lowercase().contains("mantis")) =>
@@ -230,7 +233,7 @@ pub fn analizar_archivo(ruta: &Path) -> Result<Backup> {
         Some(b) => Ok(b),
         None => bail!(
             "No se reconoce el nombre '{nombre}'. Tiene que seguir la convención de Mantis para saber a qué base va:\n      \
-             Mantis_Comun_NNNN.(zip|bck|bak) o Mantis_ContAgro_NNNN_EEEE.(zip|bck|bak), con fecha opcional\n      \
+             Mantis_Comun_NNNN o Mantis_ContAgro_NNNN_EEEE, sin extensión o con .zip/.bck/.bak, con fecha opcional\n      \
              al principio (AAAAMMDD_HHMMSS_...) o al final (..._AAAAMMDD_HHMMSS)."
         ),
     }
@@ -265,5 +268,81 @@ mod tests {
         );
         assert_eq!(probar("Mantis_ContAgro_0047.zip"), None); // falta el número de ContAgro
         assert_eq!(probar("backup_viejo.bak"), None);
+    }
+
+    #[test]
+    fn reconoce_backups_sin_extension() {
+        for nombre in [
+            "20261127_041127_Mantis_Comun_0170",
+            "Mantis_Comun_0170_20261127_041127",
+            "mantis_comun_0170",
+        ] {
+            assert_eq!(
+                probar(nombre),
+                Some(("Mantis_Comun_0170".into(), TipoBase::Comun)),
+                "{nombre}"
+            );
+        }
+        for nombre in [
+            "20261127_041121_Mantis_Contagro_0170_0004",
+            "Mantis_ContAgro_0170_0004_20261127_041121",
+            "MANTIS_CONTAGRO_0170_0004",
+        ] {
+            assert_eq!(
+                probar(nombre),
+                Some(("Mantis_ContAgro_0170_0004".into(), TipoBase::ContAgro(4))),
+                "{nombre}"
+            );
+        }
+        for nombre in [
+            "Mantis_ContAgro_0170",
+            "Mantis_Comun_0170.txt",
+            "Mantis_Comun_0170.zip.parcial",
+            "notas",
+        ] {
+            assert_eq!(probar(nombre), None, "{nombre}");
+        }
+    }
+
+    #[test]
+    fn lista_y_analiza_los_archivos_sin_extension_de_la_captura() {
+        let carpeta = tempfile::tempdir().unwrap();
+        let comun = carpeta.path().join("20261127_041127_Mantis_Comun_0170");
+        let contagro = carpeta.path().join("20261127_041121_Mantis_Contagro_0170_0004");
+        for ruta in [&comun, &contagro] {
+            std::fs::write(ruta, b"backup de prueba").unwrap();
+        }
+        for nombre in ["notas", "Mantis_Comun_0170.txt", "Mantis_Comun_0170.parcial"] {
+            std::fs::write(carpeta.path().join(nombre), b"no es un backup").unwrap();
+        }
+
+        let (lista, ignorados) = listar_backups(carpeta.path());
+        assert!(ignorados.is_empty());
+        assert_eq!(lista.len(), 2);
+        assert_eq!(lista[0].ruta, comun);
+        assert_eq!(lista[1].ruta, contagro);
+        assert_eq!(lista[0].nombre_base(), "Mantis_Comun_0170");
+        assert_eq!(lista[1].nombre_base(), "Mantis_ContAgro_0170_0004");
+        assert_eq!(lista[0].fecha.to_string(), "2026-11-27 04:11:27");
+        assert_eq!(lista[1].fecha.to_string(), "2026-11-27 04:11:21");
+        for b in &lista {
+            assert!(!b.es_zip());
+            let directo = analizar_archivo(&b.ruta).unwrap();
+            assert_eq!(directo.nombre_base(), b.nombre_base());
+            assert_eq!(directo.fecha, b.fecha);
+        }
+
+        // Dropbox usa el mismo escáner y debe elegir el backup más reciente por fecha.
+        std::fs::write(
+            carpeta.path().join("20261126_041127_Mantis_Comun_0170.bak"),
+            b"backup anterior",
+        )
+        .unwrap();
+        let resultado = buscar_backups(carpeta.path(), "0170").unwrap();
+        assert_eq!(resultado.archivos_encontrados, 3);
+        assert_eq!(resultado.comun.unwrap().ruta, comun);
+        assert_eq!(resultado.contagros[&4].ruta, contagro);
+        let otro_cliente = buscar_backups(carpeta.path(), "0047").unwrap();
+        assert_eq!(otro_cliente.archivos_encontrados, 0);
     }
 }
