@@ -240,27 +240,54 @@ fn pausa_final() {
     let _ = Term::stdout().read_line();
 }
 
+/// Al finalizar una acción del menú, permite ejecutar otra sin reiniciar el programa.
+fn volver_al_menu() -> Result<bool> {
+    println!();
+    let eleccion = Select::with_theme(&ColorfulTheme::default())
+        .with_prompt("¿Qué querés hacer ahora?")
+        .items(&["Volver al menú principal", "Salir"])
+        .default(0)
+        .interact()?;
+    Ok(eleccion == 0)
+}
+
 #[tokio::main]
 async fn main() {
     let _ = console::Term::stdout().set_title("Herramientas Mantis - Actualizador de bases");
     banner();
 
-    let codigo = match ejecutar().await {
-        Ok(()) => 0,
-        Err(e) => {
-            println!();
-            println!("{} {}", style("✖ ERROR:").red().bold(), style(format!("{e}")).red());
-            for causa in e.chain().skip(1) {
-                println!("    {} {}", style("causa:").red().dim(), causa);
+    loop {
+        let mut desde_menu = false;
+        let codigo = match ejecutar(&mut desde_menu).await {
+            Ok(()) => 0,
+            Err(e) => {
+                println!();
+                println!("{} {}", style("✖ ERROR:").red().bold(), style(format!("{e}")).red());
+                for causa in e.chain().skip(1) {
+                    println!("    {} {}", style("causa:").red().dim(), causa);
+                }
+                1
             }
-            1
+        };
+
+        if !desde_menu {
+            // Las ejecuciones directas por parámetros conservan su comportamiento.
+            pausa_final();
+            std::process::exit(codigo);
         }
-    };
-    pausa_final();
-    std::process::exit(codigo);
+
+        match volver_al_menu() {
+            Ok(true) => continue,
+            Ok(false) => std::process::exit(codigo),
+            Err(e) => {
+                aviso(format!("No se pudo leer la opción: {e}"));
+                std::process::exit(1);
+            }
+        }
+    }
 }
 
-async fn ejecutar() -> Result<()> {
+async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
     let tema = ColorfulTheme::default();
 
     // ── 0. Qué hacer (si no vino por parámetro) ───────────────────────────
@@ -273,6 +300,7 @@ async fn ejecutar() -> Result<()> {
         if opt.actualizar.is_some() || opt.cliente.is_some() || opt.restaurar_local {
             break opt;
         }
+        *desde_menu = true;
         println!();
         let eleccion = Select::with_theme(&tema)
             .with_prompt("¿Qué querés hacer?")
