@@ -159,7 +159,6 @@ pub fn mover_zip(tmp: &Path, destino: &Path, reemplazar: bool) -> Result<()> {
         if !reemplazar {
             bail!("Ya existe {}: no se sobrescribe sin autorización", destino.display());
         }
-        fs::remove_file(destino)?;
     }
     if let Some(d) = destino.parent() {
         fs::create_dir_all(d)?;
