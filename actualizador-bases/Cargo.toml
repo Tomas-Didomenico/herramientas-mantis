@@ -19,6 +19,7 @@ tiberius = { version = "0.12", default-features = false, features = ["tds73", "w
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
 toml = "0.8"
 walkdir = "2"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
