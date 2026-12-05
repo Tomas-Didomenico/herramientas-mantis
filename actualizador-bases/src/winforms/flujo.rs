@@ -127,7 +127,7 @@ impl Etapa {
             Etapa::Validar => &[Etapa::Binarios, Etapa::Scripts],
             Etapa::Zip => &[Etapa::Validar],
             Etapa::Publicar => &[Etapa::Zip],
-            Etapa::Svn => &[Etapa::Version, Etapa::AcumContAgro, Etapa::Zip],
+            Etapa::Svn => &[Etapa::Version, Etapa::AcumComun, Etapa::AcumContAgro, Etapa::Zip],
             _ => &[],
         }
     }
@@ -900,6 +900,10 @@ impl Contexto {
                 Ok(Estado::Hecha)
             }
             Cliente::Tortoise(exe) => {
+                if !self.opciones.interactivo {
+                    aviso("Sin svn.exe el commit abre el diálogo de TortoiseSVN y espera a que se cierre: por consola no se hace; usá el menú o instalá las herramientas de línea de comandos de TortoiseSVN.");
+                    return Ok(Estado::Omitida("por consola requiere svn.exe".into()));
+                }
                 // Sin `svn status` no se sabe qué está sin versionar: se pasa la carpeta de scripts (versionada) para que
                 // el diálogo liste también los archivos nuevos, además de AssemblyInfo.cs
                 let mut rutas: Vec<PathBuf> = vec![self.assembly_path()];

@@ -186,9 +186,7 @@ pub fn generar(databases: &Path, plan: &Plan) -> Result<Vec<u8>> {
 pub fn escribir(destino: &Path, contenido: &[u8]) -> Result<()> {
     let tmp = destino.with_extension("sql.parcial");
     fs::write(&tmp, contenido).with_context(|| format!("No se pudo escribir {}", tmp.display()))?;
-    if destino.exists() {
-        fs::remove_file(destino).with_context(|| format!("No se pudo reemplazar {}", destino.display()))?;
-    }
+    // En Windows rename reemplaza el destino de forma atómica: no se borra antes
     fs::rename(&tmp, destino).with_context(|| format!("No se pudo renombrar {}", tmp.display()))?;
     Ok(())
 }
