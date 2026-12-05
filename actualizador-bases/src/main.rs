@@ -256,7 +256,7 @@ fn volver_al_menu() -> Result<bool> {
 async fn main() {
     // `winforms ...` es no interactivo (para scripts): no muestra banner ni espera una tecla.
     let args: Vec<String> = env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("winforms") {
+    if matches!(args.first().map(String::as_str), Some("winforms" | "win")) {
         std::process::exit(winforms::cli(&args[1..]));
     }
     let _ = console::Term::stdout().set_title("Herramientas Mantis - Actualizador de bases");
@@ -313,7 +313,7 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
             .items(&[
                 "Restaurar bases",
                 "Actualizar bases del servidor",
-                "Armado de versiones WinForms",
+                "Armado de versiones Win",
                 "Configuración (rutas y conexión a SQL)",
                 "Salir",
             ])

@@ -6,7 +6,7 @@ ActualizadorBases.exe
 Al abrirlo pregunta qué hacer:
    1. Restaurar bases                            → submenú A
    2. Actualizar bases del servidor              → submenú B
-   3. Armado de versiones WinForms (ZIP de versión, acumulativos SQL, Dropbox y commit SVN)
+   3. Armado de versiones Win (ZIP de versión, acumulativos SQL, Dropbox y commit SVN)
    4. Configuración (rutas y conexión a SQL)
    5. Salir
 
@@ -121,7 +121,7 @@ Para restaurar, el login SQL necesita rol sysadmin o dbcreator.
 
 Código fuente: carpeta actualizador-bases (Rust). Compilar con:  cargo build --release
 
-Armado de versiones WinForms
+Armado de versiones Win
 ----------------------------
-Menú "Armado de versiones WinForms" o consola: ActualizadorBases winforms --completo --version 59.2053.1 --si [--dropbox] [--svn] [--dry-run]
-Ver README.md (sección "Armado de versiones WinForms") para etapas, opciones y limitaciones.
+Menú "Armado de versiones Win" o consola: ActualizadorBases win --completo --version 59.2053.1 --si [--dropbox] [--svn] [--dry-run]
+Ver README.md (sección "Armado de versiones Win") para etapas, opciones y limitaciones.

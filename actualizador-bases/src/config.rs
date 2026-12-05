@@ -80,7 +80,7 @@ impl Default for ConfigSql {
     }
 }
 
-/// Sección `[winforms]`: armado de versiones de Mantis WinForms.
+/// Sección `[winforms]`: armado de versiones de Mantis Win.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ConfigWinforms {
@@ -344,7 +344,7 @@ fn pedir_archivo(tema: &ColorfulTheme, titulo: &str, actual: &str) -> Result<Str
     }
 }
 
-/// Submenú de las rutas del armado de versiones WinForms. Devuelve true si hubo cambios.
+/// Submenú de las rutas del armado de versiones Win. Devuelve true si hubo cambios.
 fn menu_winforms(tema: &ColorfulTheme, w: &mut ConfigWinforms) -> Result<bool> {
     let mut cambios = false;
     loop {
@@ -360,7 +360,7 @@ fn menu_winforms(tema: &ColorfulTheme, w: &mut ConfigWinforms) -> Result<bool> {
             format!("svn.exe (vacío = autodetectar) {}", if w.svn.is_empty() { "(auto)".to_string() } else { w.svn.clone() }),
             "Volver".to_string(),
         ];
-        match Select::with_theme(tema).with_prompt("Armado de versiones WinForms").items(&opciones).default(0).interact()? {
+        match Select::with_theme(tema).with_prompt("Armado de versiones Win").items(&opciones).default(0).interact()? {
             0 => w.solucion = pedir_archivo(tema, "Solución Mantis.sln", &w.solucion)?,
             1 => w.visual_studio = pedir_archivo(tema, "devenv.exe de Visual Studio 2008", &w.visual_studio)?,
             2 => w.build = pedir_carpeta(tema, "Carpeta build (salida de la compilación)", &w.build, false)?,
@@ -410,7 +410,7 @@ pub async fn menu_configuracion() -> Result<()> {
             ),
             format!("Servidor SQL .................. {}", cfg.sql.servidor),
             format!("Autenticación SQL ............. {}", cfg.describir_auth()),
-            "Armado de versiones WinForms (rutas)...".to_string(),
+            "Armado de versiones Win (rutas)...".to_string(),
             "Probar conexión a SQL Server".to_string(),
             "Restablecer valores por defecto".to_string(),
             if cambios { "Guardar y volver".to_string() } else { "Volver".to_string() },

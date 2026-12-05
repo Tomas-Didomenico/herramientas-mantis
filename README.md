@@ -15,9 +15,9 @@ Herramienta en Rust (`actualizador-bases/`) para:
 
 El detalle de uso, menús y parámetros está en [README.txt](README.txt).
 
-## Armado de versiones WinForms
+## Armado de versiones Win
 
-Módulo de la misma herramienta (menú **Armado de versiones WinForms**, o `ActualizadorBases winforms ...` por consola) que automatiza el armado de `Version Minor.Build.Revision.zip` de Mantis WinForms.
+Módulo de la misma herramienta (menú **Armado de versiones Win**, o `ActualizadorBases win ...` por consola) que automatiza el armado de `Version Minor.Build.Revision.zip` de Mantis Win.
 
 **Procedimiento que replica** (verificado contra `Version 59.2052.1.zip` y `MantisNet.Databases`):
 
@@ -35,9 +35,9 @@ La versión es `Comun.ContAgro.Revisión` (ej. `59.2052.2`, como el nombre del Z
 **Consola** (no interactiva, no espera teclas; sin `--si` no modifica nada):
 
 ```powershell
-ActualizadorBases winforms --completo --dry-run
-ActualizadorBases winforms --completo --version 59.2053.1 --si
-ActualizadorBases winforms --pasos versionado,sql-contagro,compilar,empaquetar --si
+ActualizadorBases win --completo --dry-run
+ActualizadorBases win --completo --version 59.2053.1 --si
+ActualizadorBases win --pasos versionado,sql-contagro,compilar,empaquetar --si
 ```
 
 En consola, subir a Dropbox y el commit SVN solo se hacen si se piden (`--dropbox`, `--svn`, con `--si`; mensaje con `--mensaje-svn`), aunque se use `--completo`.

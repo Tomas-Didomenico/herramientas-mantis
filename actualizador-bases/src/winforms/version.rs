@@ -1,4 +1,4 @@
-//! Versión de Mantis WinForms: `Major.Minor.Build.Revision` (ej. 2.59.2053.1) y su ZIP `Version 59.2053.1.zip`.
+//! Versión de Mantis Win: `Major.Minor.Build.Revision` (ej. 2.59.2053.1) y su ZIP `Version 59.2053.1.zip`.
 //!
 //! - Minor = versión de la base Comun (`ActualizacionComun_NNNN`); `frmLogin.cs` la compara con `GEN_VERSIONCOMUN`.
 //! - Build = versión de ContAgro (`Actualizacion_NNNN`).

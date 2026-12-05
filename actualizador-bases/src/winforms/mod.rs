@@ -1,4 +1,4 @@
-//! Armado de versiones de Mantis WinForms (Mantis Toolbox).
+//! Armado de versiones de Mantis Win (Mantis Toolbox).
 //!
 //! Procedimiento que automatiza (comprobado contra `Version 59.2052.1.zip` y `MantisNet.Databases`):
 //!   1. Se parte del ZIP de la versión anterior (conserva DLL externas, plantillas y ejecutables que no se compilan).
@@ -35,7 +35,7 @@ pub fn menu() -> Result<()> {
     loop {
         println!();
         let eleccion = Select::with_theme(&tema)
-            .with_prompt("Armado de versiones WinForms")
+            .with_prompt("Armado de versiones Win")
             .items(&[
                 "Generar versión completa",
                 "Generar versión personalizada (seleccionar pasos)",
@@ -120,7 +120,7 @@ fn correr_interactivo(seleccion: Vec<Etapa>) -> Result<()> {
 // ── Consola ─────────────────────────────────────────────────────────────────
 
 const AYUDA: &str = "\
-Armado de versiones de Mantis WinForms.
+Armado de versiones de Mantis Win.
 
 Uso: ActualizadorBases winforms <modo> [opciones]
 

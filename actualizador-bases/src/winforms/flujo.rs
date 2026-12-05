@@ -74,7 +74,7 @@ impl Etapa {
             Etapa::Version => "Actualizar número de versión",
             Etapa::AcumComun => "Generar acumulativo Comun",
             Etapa::AcumContAgro => "Generar acumulativo ContAgro",
-            Etapa::Compilar => "Compilar solución WinForms",
+            Etapa::Compilar => "Compilar solución Win",
             Etapa::Binarios => "Incorporar binarios compilados",
             Etapa::Scripts => "Incorporar scripts SQL",
             Etapa::Validar => "Validar versión",
