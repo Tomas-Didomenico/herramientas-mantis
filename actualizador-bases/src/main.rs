@@ -22,6 +22,7 @@ mod archivos;
 mod buscar;
 mod config;
 mod sql;
+mod winforms;
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -253,6 +254,11 @@ fn volver_al_menu() -> Result<bool> {
 
 #[tokio::main]
 async fn main() {
+    // `winforms ...` es no interactivo (para scripts): no muestra banner ni espera una tecla.
+    let args: Vec<String> = env::args().skip(1).collect();
+    if matches!(args.first().map(String::as_str), Some("winforms" | "win")) {
+        std::process::exit(winforms::cli(&args[1..]));
+    }
     let _ = console::Term::stdout().set_title("Herramientas Mantis - Actualizador de bases");
     banner();
 
@@ -307,6 +313,7 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
             .items(&[
                 "Restaurar bases",
                 "Actualizar bases del servidor",
+                "Armado de versiones Win",
                 "Configuración (rutas y conexión a SQL)",
                 "Salir",
             ])
@@ -369,7 +376,11 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
                 opt.actualizar = Some(alcance);
                 break opt;
             }
-            2 => config::menu_configuracion().await?, // y vuelve al menú con la config nueva
+            2 => {
+                winforms::menu()?;
+                return Ok(()); // el bucle principal ofrece volver al menú
+            }
+            3 => config::menu_configuracion().await?, // y vuelve al menú con la config nueva
             _ => std::process::exit(0),
         }
     };

@@ -19,20 +19,20 @@ pub struct Script {
     pub version: u32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TipoScript {
     Comun,
     ContAgro,
 }
 
 impl TipoScript {
-    fn prefijo(self) -> &'static str {
+    pub fn prefijo(self) -> &'static str {
         match self {
             TipoScript::Comun => "ActualizacionComun_",
             TipoScript::ContAgro => "Actualizacion_",
         }
     }
-    fn archivo(self) -> &'static str {
+    pub fn archivo(self) -> &'static str {
         match self {
             TipoScript::Comun => "ActualizacionComun.sql",
             TipoScript::ContAgro => "Actualizacion.sql",

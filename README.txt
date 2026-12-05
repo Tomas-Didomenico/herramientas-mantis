@@ -6,8 +6,9 @@ ActualizadorBases.exe
 Al abrirlo pregunta qué hacer:
    1. Restaurar bases                            → submenú A
    2. Actualizar bases del servidor              → submenú B
-   3. Configuración (rutas y conexión a SQL)
-   4. Salir
+   3. Armado de versiones Win (ZIP de versión, acumulativos SQL, Dropbox y commit SVN)
+   4. Configuración (rutas y conexión a SQL)
+   5. Salir
 
 A) Restaurar bases (submenú)
 
@@ -60,7 +61,7 @@ Actualización
    Si la base ya está en esa versión o una mayor (GEN_VERSIONCOMUN / Gen_Version), se saltea.
    Si un script falla se informa archivo, lote y línea del error y se sigue con las demás bases.
 
-Configuración (opción 3 del menú, o ActualizadorBases.exe --config)
+Configuración (opción 4 del menú, o ActualizadorBases.exe --config)
    Permite cambiar y guardar:
      - Carpeta de Dropbox              (por defecto %USERPROFILE%\Dropbox)
      - Carpeta donde copiar backups    (por defecto C:\Bases Clientes)
@@ -119,3 +120,8 @@ Para instancias locales lee el puerto del registro (no necesita SQL Server Brows
 Para restaurar, el login SQL necesita rol sysadmin o dbcreator.
 
 Código fuente: carpeta actualizador-bases (Rust). Compilar con:  cargo build --release
+
+Armado de versiones Win
+----------------------------
+Menú "Armado de versiones Win" o consola: ActualizadorBases win --completo --version 59.2053.1 --si [--dropbox] [--svn] [--dry-run]
+Ver README.md (sección "Armado de versiones Win") para etapas, opciones y limitaciones.

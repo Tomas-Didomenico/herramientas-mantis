@@ -64,7 +64,7 @@ pub fn copiar_con_progreso(origen: &Path, carpeta_destino: &Path) -> Result<(Pat
     }
 
     let _ = fs::remove_file(&destino);
-    fs::rename(&temporal, &destino)
+    renombrar_con_reintentos(&temporal, &destino)
         .with_context(|| format!("No se pudo renombrar {} a {}", temporal.display(), destino.display()))?;
     pb.finish();
     Ok((destino, true))
@@ -127,6 +127,20 @@ pub fn extraer_backup(zip_path: &Path) -> Result<(PathBuf, bool)> {
     fs::rename(&temporal, &destino)?;
     pb.finish();
     Ok((destino, true))
+}
+
+/// Dropbox o el antivirus pueden tener el archivo abierto un instante: reintenta unos segundos.
+fn renombrar_con_reintentos(origen: &Path, destino: &Path) -> io::Result<()> {
+    let mut intento = 0;
+    loop {
+        match fs::rename(origen, destino) {
+            Err(_) if intento < 5 => {
+                intento += 1;
+                std::thread::sleep(std::time::Duration::from_millis(400));
+            }
+            r => return r,
+        }
+    }
 }
 
 fn copiar<R: Read + ?Sized, W: Write + ?Sized>(r: &mut R, w: &mut W) -> io::Result<u64> {

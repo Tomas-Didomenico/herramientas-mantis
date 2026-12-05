@@ -19,6 +19,10 @@ pub const SERVIDOR_POR_DEFECTO: &str = r".\MANTIS2019";
 pub const DESTINO_POR_DEFECTO: &str = r"C:\Bases Clientes";
 pub const SCRIPTS_POR_DEFECTO: &str = r"C:\mantis\desarrollo\MantisNet.Databases";
 const NOMBRE_ARCHIVO: &str = "ActualizadorBases.toml";
+pub const SOLUCION_POR_DEFECTO: &str = r"C:\mantis\desarrollo\Mantis.sln";
+pub const VISUAL_STUDIO_POR_DEFECTO: &str = r"C:\Program Files (x86)\Microsoft Visual Studio 9.0\Common7\IDE\devenv.exe";
+pub const BUILD_POR_DEFECTO: &str = r"C:\mantis\desarrollo\build";
+pub const VERSIONES_DESTINO_POR_DEFECTO: &str = r"C:\mantis\versiones";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -76,6 +80,44 @@ impl Default for ConfigSql {
     }
 }
 
+/// Sección `[winforms]`: armado de versiones de Mantis Win.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConfigWinforms {
+    /// Solución de Visual Studio 2008 (Mantis.sln).
+    pub solucion: String,
+    /// devenv.exe de Visual Studio 2008 (se usa devenv.com de la misma carpeta si existe).
+    pub visual_studio: String,
+    /// Carpeta de salida de la compilación (`build`).
+    pub build: String,
+    /// Carpeta MantisNet.Databases (por defecto, la misma de `scripts`).
+    pub databases: String,
+    /// Carpeta con los ZIP de versiones anteriores (`Version X.Y.Z.zip`).
+    pub versiones_anteriores: String,
+    /// Carpeta donde se arma la versión nueva (subcarpeta de trabajo y ZIP final).
+    pub destino: String,
+    /// svn.exe para el commit de la versión. Vacío = autodetectar (PATH, TortoiseSVN, SlikSvn).
+    pub svn: String,
+}
+
+impl Default for ConfigWinforms {
+    fn default() -> Self {
+        ConfigWinforms {
+            solucion: SOLUCION_POR_DEFECTO.into(),
+            visual_studio: VISUAL_STUDIO_POR_DEFECTO.into(),
+            build: BUILD_POR_DEFECTO.into(),
+            databases: SCRIPTS_POR_DEFECTO.into(),
+            versiones_anteriores: PathBuf::from(env::var("USERPROFILE").unwrap_or_default())
+                .join("Dropbox")
+                .join("00-Actualizacion Mantis")
+                .to_string_lossy()
+                .into_owned(),
+            destino: VERSIONES_DESTINO_POR_DEFECTO.into(),
+            svn: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -91,6 +133,17 @@ pub struct Config {
     /// Al restaurar una base desde la carpeta local: "preguntar" o "automatico".
     pub actualizar_al_restaurar_local: ActualizarAlRestaurar,
     pub sql: ConfigSql,
+    pub winforms: ConfigWinforms,
+    /// `winforms.databases` sigue a `scripts` mientras no se haya fijado otra carpeta en `[winforms]`.
+    #[serde(skip)]
+    pub heredar_databases: bool,
+    /// `winforms.versiones_anteriores` sigue a `dropbox` (subcarpeta de versiones) mientras no se haya fijado.
+    #[serde(skip)]
+    pub heredar_versiones: bool,
+}
+
+fn versiones_de(dropbox: &str) -> String {
+    Path::new(dropbox).join("00-Actualizacion Mantis").to_string_lossy().into_owned()
 }
 
 impl Default for Config {
@@ -105,6 +158,9 @@ impl Default for Config {
             scripts: SCRIPTS_POR_DEFECTO.into(),
             actualizar_al_restaurar_local: ActualizarAlRestaurar::Preguntar,
             sql: ConfigSql::default(),
+            winforms: ConfigWinforms::default(),
+            heredar_databases: true,
+            heredar_versiones: true,
         }
     }
 }
@@ -143,12 +199,40 @@ impl Config {
                 detalle.lines().map(|l| format!("        | {l}")).collect::<Vec<_>>().join("\n")
             )
         })?;
+        let valor: toml::Value = toml::from_str(&texto).unwrap_or(toml::Value::Table(Default::default()));
+        let tiene = |k: &str| valor.get("winforms").and_then(|w| w.get(k)).is_some();
+        let mut cfg = cfg;
+        cfg.heredar_databases = !tiene("databases") || cfg.winforms.databases == cfg.scripts;
+        cfg.heredar_versiones = !tiene("versiones_anteriores") || cfg.winforms.versiones_anteriores == versiones_de(&cfg.dropbox);
+        cfg.aplicar_herencia();
         Ok((cfg, true))
+    }
+
+    /// Lo que no se fijó en `[winforms]` se toma de `scripts` y `dropbox`.
+    pub fn aplicar_herencia(&mut self) {
+        if self.heredar_databases {
+            self.winforms.databases = self.scripts.clone();
+        }
+        if self.heredar_versiones {
+            self.winforms.versiones_anteriores = versiones_de(&self.dropbox);
+        }
+    }
+
+    /// Configuración del armado de versiones: archivo + variables `MANTIS_SCRIPTS` / `MANTIS_DROPBOX`
+    /// (las mismas que usa el resto de la herramienta) para lo que no esté fijado en `[winforms]`.
+    pub fn cargar_winforms() -> Result<ConfigWinforms> {
+        let mut cfg = Config::cargar()?.0;
+        if let Ok(v) = env::var("MANTIS_SCRIPTS") { cfg.scripts = v; }
+        if let Ok(v) = env::var("MANTIS_DROPBOX") { cfg.dropbox = v; }
+        cfg.aplicar_herencia();
+        Ok(cfg.winforms)
     }
 
     pub fn guardar(&self) -> Result<PathBuf> {
         let ruta = ruta_archivo();
-        let cuerpo = toml::to_string_pretty(self).context("No se pudo serializar la configuración")?;
+        let mut c = self.clone();
+        c.aplicar_herencia();
+        let cuerpo = toml::to_string_pretty(&c).context("No se pudo serializar la configuración")?;
         let texto = format!(
             "# Configuración de ActualizadorBases (Herramientas Mantis).\n\
              # Se puede editar a mano o desde la opción \"Configuración\" del menú.\n\
@@ -242,6 +326,57 @@ fn pedir_carpeta(tema: &ColorfulTheme, titulo: &str, actual: &str, crear_si_falt
     }
 }
 
+fn pedir_archivo(tema: &ColorfulTheme, titulo: &str, actual: &str) -> Result<String> {
+    loop {
+        let nueva: String = Input::with_theme(tema).with_prompt(titulo).default(actual.to_owned()).interact_text()?;
+        let nueva = nueva.trim().trim_matches('"').to_owned();
+        if nueva.is_empty() {
+            continue;
+        }
+        if Path::new(&nueva).is_file()
+            || Confirm::with_theme(tema)
+                .with_prompt(format!("El archivo {nueva} no existe. ¿Usarlo igual?"))
+                .default(false)
+                .interact()?
+        {
+            return Ok(nueva);
+        }
+    }
+}
+
+/// Submenú de las rutas del armado de versiones Win. Devuelve true si hubo cambios.
+fn menu_winforms(tema: &ColorfulTheme, w: &mut ConfigWinforms) -> Result<bool> {
+    let mut cambios = false;
+    loop {
+        println!();
+        let archivo_ok = |r: &str| if Path::new(r).is_file() { style("✔").green().to_string() } else { style("✖ no existe").red().to_string() };
+        let opciones = vec![
+            format!("Solución (.sln) ............. {}  {}", w.solucion, archivo_ok(&w.solucion)),
+            format!("Visual Studio (devenv.exe) .. {}  {}", w.visual_studio, archivo_ok(&w.visual_studio)),
+            format!("Carpeta build ............... {}  {}", w.build, estado_carpeta(&w.build)),
+            format!("Carpeta MantisNet.Databases . {}  {}", w.databases, estado_carpeta(&w.databases)),
+            format!("ZIP de versiones anteriores . {}  {}", w.versiones_anteriores, estado_carpeta(&w.versiones_anteriores)),
+            format!("Carpeta de destino .......... {}", w.destino),
+            format!("svn.exe (vacío = autodetectar) {}", if w.svn.is_empty() { "(auto)".to_string() } else { w.svn.clone() }),
+            "Volver".to_string(),
+        ];
+        match Select::with_theme(tema).with_prompt("Armado de versiones Win").items(&opciones).default(0).interact()? {
+            0 => w.solucion = pedir_archivo(tema, "Solución Mantis.sln", &w.solucion)?,
+            1 => w.visual_studio = pedir_archivo(tema, "devenv.exe de Visual Studio 2008", &w.visual_studio)?,
+            2 => w.build = pedir_carpeta(tema, "Carpeta build (salida de la compilación)", &w.build, false)?,
+            3 => w.databases = pedir_carpeta(tema, "Carpeta MantisNet.Databases", &w.databases, false)?,
+            4 => w.versiones_anteriores = pedir_carpeta(tema, "Carpeta con los ZIP de versiones anteriores", &w.versiones_anteriores, false)?,
+            5 => w.destino = pedir_carpeta(tema, "Carpeta de destino de la versión nueva", &w.destino, true)?,
+            6 => {
+                let s: String = Input::with_theme(tema).with_prompt("Ruta de svn.exe (vacío = autodetectar)").default(w.svn.clone()).allow_empty(true).interact_text()?;
+                w.svn = s.trim().trim_matches('"').to_owned();
+            }
+            _ => return Ok(cambios),
+        }
+        cambios = true;
+    }
+}
+
 /// Menú interactivo para ver y modificar la configuración.
 pub async fn menu_configuracion() -> Result<()> {
     let tema = ColorfulTheme::default();
@@ -275,6 +410,7 @@ pub async fn menu_configuracion() -> Result<()> {
             ),
             format!("Servidor SQL .................. {}", cfg.sql.servidor),
             format!("Autenticación SQL ............. {}", cfg.describir_auth()),
+            "Armado de versiones Win (rutas)...".to_string(),
             "Probar conexión a SQL Server".to_string(),
             "Restablecer valores por defecto".to_string(),
             if cambios { "Guardar y volver".to_string() } else { "Volver".to_string() },
@@ -373,7 +509,14 @@ pub async fn menu_configuracion() -> Result<()> {
                 }
                 cambios = true;
             }
-            7 => match cfg.conexion() {
+            7 => {
+                if menu_winforms(&tema, &mut cfg.winforms)? {
+                    cfg.heredar_databases = cfg.winforms.databases == cfg.scripts;
+                    cfg.heredar_versiones = cfg.winforms.versiones_anteriores == versiones_de(&cfg.dropbox);
+                    cambios = true;
+                }
+            }
+            8 => match cfg.conexion() {
                 Err(e) => println!("  {} {e:#}", style("✖").red().bold()),
                 Ok(cx) => match crate::sql::conectar(&cx).await {
                     Ok(mut c) => {
@@ -383,7 +526,7 @@ pub async fn menu_configuracion() -> Result<()> {
                     Err(e) => println!("  {} {}", style("✖").red().bold(), style(format!("{e:#}")).red()),
                 },
             },
-            8 => {
+            9 => {
                 if Confirm::with_theme(&tema)
                     .with_prompt("¿Restablecer todos los valores por defecto?")
                     .default(false)
@@ -393,7 +536,7 @@ pub async fn menu_configuracion() -> Result<()> {
                     cambios = true;
                 }
             }
-            9 => {
+            10 => {
                 if cambios {
                     // Si la contraseña estaba en texto plano, se guarda cifrada
                     if !cfg.sql.contrasenia.is_empty() && cfg.sql.contrasenia_protegida.is_empty() {

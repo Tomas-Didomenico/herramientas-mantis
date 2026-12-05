@@ -15,6 +15,48 @@ Herramienta en Rust (`actualizador-bases/`) para:
 
 El detalle de uso, menús y parámetros está en [README.txt](README.txt).
 
+## Armado de versiones Win
+
+Módulo de la misma herramienta (menú **Armado de versiones Win**, o `ActualizadorBases win ...` por consola) que automatiza el armado de `Version Minor.Build.Revision.zip` de Mantis Win.
+
+**Procedimiento que replica** (verificado contra `Version 59.2052.1.zip` y `MantisNet.Databases`):
+
+1. Se parte del ZIP de la versión anterior y se extrae en una carpeta de trabajo (conserva DLL externas, plantillas y ejecutables no compilados). El ZIP original no se toca.
+2. Se actualiza `AssemblyVersion` / `AssemblyFileVersion` en `Mantis/Properties/AssemblyInfo.cs` (único archivo con la versión; con respaldo y restauración si algo falla; sin commits).
+3. Se generan los acumulativos SQL: `acumulado(N) = acumulado anterior - cierre + incremental(N) [+ cierre]`. ContAgro cierra con `exec sp_UpdateStatistics`; Comun no. UTF-8, CRLF, una línea en blanco entre piezas.
+4. Rebuild Release de `Mantis.sln` con Visual Studio 2008 (`devenv.com /Rebuild Release /Out <log>`), validando código de salida, resumen del log y fechas de los binarios.
+5. Se reemplazan solo los 12 binarios propios (`Mantis.exe`, `MantisPdfGen.exe`, `Commons`, `MantisAFIP`, `MantisComun`, `MantisComunWin`, `MantisContagro`, `MantisContagroWin`, `MantisFrameWorK`, `Resources`, `Mantis.XmlSerializers`, `MantisAFIP.XmlSerializers`) y los SQL como `Actualizacion.dll` / `ActualizacionComun.dll` (son scripts, no ensamblados; se copian byte a byte).
+6. Se valida (archivos requeridos, versión de `Mantis.exe`, SQL idénticos a su origen, sin archivos sensibles, comparación con el ZIP anterior) y se genera el ZIP plano, primero en una carpeta temporal.
+7. **Subir a Dropbox**: el menú pregunta «¿Subir a Dropbox?» (por defecto no); copia el ZIP a la carpeta de versiones anteriores, verifica el SHA-256 y no pisa uno existente con otro contenido.
+8. **Commit SVN** de `AssemblyInfo.cs` y de los acumulativos de la versión (agrega a SVN el `Actualizacion_N` nuevo con su contenido). Pregunta antes y permite editar el mensaje. Usa `svn.exe` si existe (PATH, TortoiseSVN, SlikSvn o la ruta configurada); si solo está TortoiseSVN, abre su diálogo de commit con el mensaje cargado.
+
+La versión es `Comun.ContAgro.Revisión` (ej. `59.2052.2`, como el nombre del ZIP): número de Comun (`GEN_VERSIONCOMUN`), número de ContAgro y número de armado. La herramienta propone la siguiente y permite cambiarla; el resumen se confirma antes de modificar nada.
+
+**Consola** (no interactiva, no espera teclas; sin `--si` no modifica nada):
+
+```powershell
+ActualizadorBases win --completo --dry-run
+ActualizadorBases win --completo --version 59.2053.1 --si
+ActualizadorBases win --pasos versionado,sql-contagro,compilar,empaquetar --si
+```
+
+En consola, subir a Dropbox y el commit SVN solo se hacen si se piden (`--dropbox`, `--svn`, con `--si`; mensaje con `--mensaje-svn`), aunque se use `--completo`.
+
+Pasos: `preparar, versionado, sql-comun, sql-contagro, compilar, binarios, scripts, validar, zip, dropbox, svn`. Códigos de salida: 0 correcto, 1 falló una etapa, 2 uso/dependencias/falta de confirmación, 3 validación bloqueante. `--dry-run` muestra todo lo previsto sin escribir ni compilar. `--reemplazar` autoriza a pisar la carpeta de trabajo, acumulados inválidos o un ZIP existente.
+
+**Configuración**: sección `[winforms]` de `ActualizadorBases.toml` (solución, devenv.exe, build, databases, ZIP anteriores, destino y svn.exe), editable desde Configuración.
+
+**Limitaciones**
+- Nunca ejecuta SQL contra una base. Dropbox y SVN solo se tocan con confirmación expresa.
+- Con TortoiseSVN sin `svn.exe` el commit pasa por su diálogo y la herramienta no puede verificar que se haya hecho.
+- Los acumulados históricos tienen una cantidad variable de líneas en blanco entre piezas (edición manual): la regla se reproduce byte a byte en 3/3 de los últimos (2050-2052) y en 118/153 desde 2052 hacia atrás hasta 1900; el resto difiere en blancos o en retoques manuales.
+- `Mantis.application` y `Mantis.exe.manifest` del ZIP no se actualizan (no hay evidencia de que se regeneren en cada versión).
+- No hay evidencia de que alguna vez se hayan eliminado archivos del ZIP anterior; la herramienta solo avisa si alguno desaparece.
+- La compilación real con VS 2008 no se probó automáticamente.
+- `NCalc.dll` (de `Evaluant.Calculator`) no se reemplaza: se conserva la del ZIP anterior (se compila a `build` pero no está entre los 12 binarios propios). Si cambia ese proyecto, hay que revisarlo a mano.
+- Los binarios de `build` solo se aceptan si se compilaron en la misma corrida o si `Mantis.exe` coincide con `Mantis\obj\Release\Mantis.exe` y `MantisPdfGen.exe` con su `bin\Release`; el PostBuild copia también en Debug, así que no se distingue Debug de Release.
+- `[winforms] databases` y `versiones_anteriores` siguen a `scripts` y `dropbox` (y a `MANTIS_SCRIPTS` / `MANTIS_DROPBOX`) mientras no se fijen en `[winforms]`.
+
 ## Compilar
 
 Requiere Rust (toolchain MSVC) en Windows x64.
