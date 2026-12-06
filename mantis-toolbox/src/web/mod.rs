@@ -109,7 +109,8 @@ Opciones:
   --dry-run                  muestra qué haría, sin modificar archivos ni publicar
   --si                       responde sí a las confirmaciones (sin esto, la consola no modifica nada)
   --reemplazar               permite reemplazar la carpeta publicada, el ZIP final o el ZIP de Dropbox
-  --dropbox                  además, copia el ZIP a Dropbox y pasa la versión anterior al respaldo; requiere --si
+  --dropbox                  además, copia el ZIP a Dropbox y pasa la versión anterior al respaldo (las más
+                             viejas se eliminan); requiere --si
   --svn                      además, hace commit SVN del csproj (requiere svn.exe); requiere --si
   --mensaje-svn TEXTO        mensaje del commit (por defecto «Versión Web Minor.Build.Revision»)
   --destino RUTA  --proyecto RUTA

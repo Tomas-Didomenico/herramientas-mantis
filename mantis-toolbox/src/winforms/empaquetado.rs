@@ -171,15 +171,33 @@ pub fn mover_zip(tmp: &Path, destino: &Path, reemplazar: bool) -> Result<()> {
     Ok(())
 }
 
+/// Pregunta para `archivar_anteriores` que dice qué se respalda y qué se elimina sin respaldo.
+pub fn pregunta_archivar(viejos: &[PathBuf], anteriores: &str, conservar: bool) -> String {
+    let nombre = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let Some((ultimo, resto)) = viejos.split_last() else { return String::new() };
+    let resto: Vec<String> = resto.iter().map(nombre).collect();
+    match (conservar, resto.is_empty()) {
+        (true, true) => format!("¿Sacar {} de Dropbox y guardarlo en {anteriores}?", nombre(ultimo)),
+        (true, false) => format!("¿Sacar {} de Dropbox y guardarlo en {anteriores}, y ELIMINAR sin respaldo {}?", nombre(ultimo), resto.join(", ")),
+        (false, _) => format!("¿ELIMINAR de Dropbox sin respaldo {}?", viejos.iter().map(nombre).collect::<Vec<_>>().join(", ")),
+    }
+}
+
 /// Saca los ZIP anteriores de la carpeta publicada (Dropbox). `viejos` va de menor a mayor versión.
 /// Con `conservar`, el más nuevo queda en `anteriores` (verificado por SHA-256) y esa carpeta guarda
-/// **un solo** ZIP: se borra cualquier otro. Sin `conservar`, todos se eliminan. Devuelve lo que hizo.
-pub fn archivar_anteriores(viejos: &[PathBuf], anteriores: &Path, conservar: bool) -> Result<Vec<String>> {
+/// **un solo** ZIP de versión (los que reconoce `es_version`; otros archivos no se tocan). Sin `conservar`,
+/// todos se eliminan. Devuelve lo que hizo.
+pub fn archivar_anteriores(viejos: &[PathBuf], anteriores: &Path, conservar: bool, es_version: impl Fn(&str) -> bool) -> Result<Vec<String>> {
     let mut hecho = Vec::new();
     let Some((ultimo, resto)) = viejos.split_last() else { return Ok(hecho) };
     let mut guardado: Option<PathBuf> = None;
     if conservar {
         fs::create_dir_all(anteriores).with_context(|| format!("No se pudo crear {}", anteriores.display()))?;
+        // Si el respaldo fuera la carpeta publicada, se borraría la versión recién subida
+        let publicada = ultimo.parent().and_then(|p| fs::canonicalize(p).ok());
+        if publicada.is_some() && publicada == fs::canonicalize(anteriores).ok() {
+            bail!("La carpeta de respaldo ({}) no puede ser la carpeta publicada: cambiala en la configuración", anteriores.display());
+        }
         let destino = anteriores.join(ultimo.file_name().context("ZIP sin nombre")?);
         let hash = sha256_archivo(ultimo)?;
         let tmp = destino.with_extension("zip.parcial");
@@ -202,7 +220,7 @@ pub fn archivar_anteriores(viejos: &[PathBuf], anteriores: &Path, conservar: boo
     if let (Some(g), Ok(rd)) = (&guardado, fs::read_dir(anteriores)) {
         for e in rd.flatten() {
             let p = e.path();
-            if p != *g && p.extension().map_or(false, |x| x.eq_ignore_ascii_case("zip")) {
+            if p != *g && p.is_file() && es_version(&e.file_name().to_string_lossy()) {
                 fs::remove_file(&p)?;
                 hecho.push(format!("Respaldo anterior eliminado (se guarda uno solo): {}", p.display()));
             }
@@ -221,16 +239,23 @@ mod tests {
         fs::create_dir_all(&drop).unwrap();
         fs::create_dir_all(&ant).unwrap();
         fs::write(ant.join("Version 1.1.1.zip"), b"respaldo viejo").unwrap();
+        fs::write(ant.join("MantisWeb 1.1.1.zip"), b"de otra herramienta").unwrap();
         let (a, b2) = (drop.join("Version 1.1.2.zip"), drop.join("Version 1.1.3.zip"));
         fs::write(&a, b"a").unwrap();
         fs::write(&b2, b"b").unwrap();
-        archivar_anteriores(&[a.clone(), b2.clone()], &ant, true).unwrap();
+        let es_win = |n: &str| crate::winforms::version::version_de_nombre_zip(n).is_some();
+        archivar_anteriores(&[a.clone(), b2.clone()], &ant, true, es_win).unwrap();
         assert!(!a.exists() && !b2.exists());
         assert_eq!(fs::read(ant.join("Version 1.1.3.zip")).unwrap(), b"b");
-        assert_eq!(fs::read_dir(&ant).unwrap().count(), 1);
+        assert!(!ant.join("Version 1.1.1.zip").exists());
+        assert!(ant.join("MantisWeb 1.1.1.zip").exists()); // otro formato: no se toca
+        // respaldo = carpeta publicada: se rechaza sin borrar nada
+        fs::write(&a, b"a").unwrap();
+        assert!(archivar_anteriores(&[a.clone()], &drop, true, es_win).is_err());
+        assert!(a.exists());
         // sin conservar: solo se elimina
         fs::write(&a, b"a").unwrap();
-        archivar_anteriores(&[a.clone()], &ant, false).unwrap();
+        archivar_anteriores(&[a.clone()], &ant, false, es_win).unwrap();
         assert!(!a.exists());
     }
 
