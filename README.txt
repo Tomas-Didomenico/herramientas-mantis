@@ -95,6 +95,7 @@ Configuración (opción 5 del menú, o MantisToolbox.exe --config)
 
 Opciones:
   --config           abre la configuración
+  --listar           lista las bases del servidor con su versión (no modifica nada)
   --cliente N        A1 sin preguntar el cliente
   --restaurar-local  A2: elegir un backup de la carpeta de bases locales
   --archivo RUTA     A2 con ese archivo (Comun o ContAgro según el nombre)
@@ -117,6 +118,9 @@ Ejemplos:
   MantisToolbox.exe --base Mantis_Comun_0122
   MantisToolbox.exe --todas --si
 
+Sin terminal (scripts, MCP) no se pregunta nada: si falta un dato (cliente, ContAgro, backup)
+o la confirmación (--si), sale con código 2 y dice qué falta y las opciones. No modifica nada.
+
 Para instancias locales lee el puerto del registro (no necesita SQL Server Browser).
 Para restaurar, el login SQL necesita rol sysadmin o dbcreator.
 
@@ -125,9 +129,11 @@ Código fuente: carpeta mantis-toolbox (Rust). Compilar con:  cargo build --rele
 Armado de versiones Win
 ----------------------------
 Menú "Armado de versiones Win" o consola: MantisToolbox win --completo --version 59.2053.1 --si [--dropbox] [--svn] [--dry-run]
+Versión propuesta sin modificar nada: MantisToolbox win --sugerir
 Ver README.md (sección "Armado de versiones Win") para etapas, opciones y limitaciones.
 
 Armado de versiones Web
 -----------------------
 Menú "Armado de versiones Web" o consola: MantisToolbox web --completo --version 59.2052.2 --si [--dropbox] [--svn] [--dry-run]
+Versión propuesta sin modificar nada: MantisToolbox web --sugerir
 Ver README.md (sección "Armado de versiones Web").

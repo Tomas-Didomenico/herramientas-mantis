@@ -12,7 +12,7 @@ use anyhow::{bail, Context, Result};
 use console::style;
 use dialoguer::{theme::ColorfulTheme, Input, MultiSelect, Select};
 
-use crate::winforms::flujo::{Opciones, SALIDA_USO};
+use crate::winforms::flujo::{Opciones, SALIDA_OK, SALIDA_USO};
 use crate::winforms::version::Version;
 use crate::{aviso, info, titulo};
 use flujo::{Contexto, Etapa};
@@ -61,15 +61,8 @@ pub fn menu() -> Result<()> {
 fn correr_interactivo(seleccion: Vec<Etapa>) -> Result<()> {
     let tema = ColorfulTheme::default();
     let cfg = crate::config::Config::cargar_web()?;
-    titulo("Detección de versiones");
     let s = flujo::sugerir(&cfg)?;
-    let n = |o: Option<u32>| o.map_or("(ninguno)".to_owned(), |v| v.to_string());
-    info(format!("Último ZIP en Dropbox: {}", s.zips.last().map_or("(ninguno)".to_owned(), |z| z.1.display().to_string())));
-    info(format!("Comun:    último incremental {}  ·  último acumulado {}", n(s.ultimo_comun), n(s.acumulado_comun)));
-    info(format!("ContAgro: último incremental {}  ·  último acumulado {}", n(s.ultimo_contagro), n(s.acumulado_contagro)));
-    for a in &s.avisos {
-        aviso(a);
-    }
+    mostrar_deteccion(&s);
     // Si hay un incremental sin acumulativo, se pregunta cuál armar (por defecto, la sub-versión)
     let mut propuesta = s.propuesta;
     if let Some(alt) = s.alternativa {
@@ -91,6 +84,17 @@ fn correr_interactivo(seleccion: Vec<Etapa>) -> Result<()> {
     Ok(())
 }
 
+fn mostrar_deteccion(s: &flujo::Sugerencia) {
+    titulo("Detección de versiones");
+    let n = |o: Option<u32>| o.map_or("(ninguno)".to_owned(), |v| v.to_string());
+    info(format!("Último ZIP en Dropbox: {}", s.zips.last().map_or("(ninguno)".to_owned(), |z| z.1.display().to_string())));
+    info(format!("Comun:    último incremental {}  ·  último acumulado {}", n(s.ultimo_comun), n(s.acumulado_comun)));
+    info(format!("ContAgro: último incremental {}  ·  último acumulado {}", n(s.ultimo_contagro), n(s.acumulado_contagro)));
+    for a in &s.avisos {
+        aviso(a);
+    }
+}
+
 // ── Consola ─────────────────────────────────────────────────────────────────
 
 const AYUDA: &str = "\
@@ -99,6 +103,7 @@ Armado de versiones de Mantis Web.
 Uso: MantisToolbox web <modo> [opciones]
 
 Modos (uno):
+  --sugerir                  solo muestra la versión propuesta y lo detectado (no modifica nada)
   --completo                 todas las etapas
   --zip                      todo hasta el ZIP (sin Dropbox ni SVN)
   --pasos a,b,c              solo esas etapas: preparar, restaurar, versionado, publicar, validar, zip,
@@ -121,6 +126,7 @@ Si hay un incremental sin acumulativo, la consola propone la sub-versión; para 
 #[derive(Debug, Default, PartialEq)]
 struct ArgsCli {
     seleccion: Option<Vec<Etapa>>,
+    sugerir: bool,
     version: Option<String>,
     dry_run: bool,
     si: bool,
@@ -146,6 +152,7 @@ fn parsear_args(args: &[String]) -> Result<ArgsCli> {
     while let Some(x) = it.next() {
         let mut valor = || it.next().cloned().with_context(|| format!("Falta el valor de {x}"));
         match x.as_str() {
+            "--sugerir" => a.sugerir = true,
             "--completo" => modo(&mut a, flujo::etapas_completo())?,
             "--zip" => modo(&mut a, flujo::etapas_zip())?,
             "--pasos" => {
@@ -187,7 +194,10 @@ pub fn cli(args: &[String]) -> i32 {
 
 fn cli_interno(args: &[String]) -> Result<i32> {
     let a = parsear_args(args)?;
-    if a.ayuda || a.seleccion.is_none() {
+    if a.sugerir && a.seleccion.is_some() {
+        bail!("--sugerir no se combina con un modo");
+    }
+    if a.ayuda || (a.seleccion.is_none() && !a.sugerir) {
         println!("{AYUDA}");
         return Ok(if a.ayuda { 0 } else { SALIDA_USO });
     }
@@ -195,6 +205,14 @@ fn cli_interno(args: &[String]) -> Result<i32> {
     if let Some(v) = &a.destino { cfg.destino = v.clone() }
     if let Some(v) = &a.proyecto { cfg.proyecto = v.clone() }
     let s = flujo::sugerir(&cfg)?;
+    if a.sugerir {
+        mostrar_deteccion(&s);
+        crate::ok(format!("Versión propuesta: {}", s.propuesta));
+        if let Some(alt) = s.alternativa {
+            info(format!("Alternativa (incluye el incremental sin acumulativo): {alt}  →  --version {alt}"));
+        }
+        return Ok(SALIDA_OK);
+    }
     for av in &s.avisos {
         aviso(av);
     }
@@ -227,5 +245,7 @@ mod tests {
         assert!(parsear_args(&v(&["--completo", "--zip"])).is_err());
         assert!(parsear_args(&v(&["--pasos", "nada"])).is_err());
         assert_eq!(parsear_args(&v(&["--pasos", "zip,dropbox"])).unwrap().seleccion, Some(vec![Etapa::Zip, Etapa::Dropbox]));
+        assert!(parsear_args(&v(&["--sugerir"])).unwrap().sugerir);
+        assert_eq!(cli(&v(&["--sugerir", "--zip"])), SALIDA_USO);
     }
 }
