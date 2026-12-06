@@ -3,29 +3,6 @@
 version = 4
 
 [[package]]
-name = "actualizador-bases"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "chrono",
- "console",
- "dialoguer",
- "indicatif",
- "regex",
- "serde",
- "sha2",
- "tempfile",
- "tiberius",
- "tokio",
- "tokio-util",
- "toml",
- "walkdir",
- "windows-sys 0.59.0",
- "winreg",
- "zip",
-]
-
-[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -686,6 +663,29 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "mantis-toolbox"
+version = "1.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "console",
+ "dialoguer",
+ "indicatif",
+ "regex",
+ "serde",
+ "sha2",
+ "tempfile",
+ "tiberius",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "walkdir",
+ "windows-sys 0.59.0",
+ "winreg",
+ "zip",
+]
 
 [[package]]
 name = "md5"

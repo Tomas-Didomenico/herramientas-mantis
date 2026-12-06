@@ -1,23 +1,23 @@
-# Herramientas Mantis
+# Mantis Toolbox
 
-Herramientas de consola para el trabajo diario con las bases de Mantis.
+Herramientas de consola para el trabajo diario con Mantis: bases de clientes y armado de versiones. Antes se llamaba «Herramientas Mantis / ActualizadorBases»; si junto al exe hay un `ActualizadorBases.toml`, se sigue leyendo y se guarda como `MantisToolbox.toml`.
 
-## ActualizadorBases
+## Mantis Toolbox
 
-Herramienta en Rust (`actualizador-bases/`) para:
+Herramienta en Rust (`mantis-toolbox/`) para:
 
 - **Restaurar bases**
   - Un cliente desde Dropbox: busca el último backup de `Mantis_Comun_NNNN` y de cada `Mantis_ContAgro_NNNN_EEEE`, lo copia a `C:\Bases Clientes\NNNN`, lo descomprime y lo restaura.
   - Una base desde una carpeta local: por el nombre del archivo detecta si es Comun o ContAgro, el cliente y el número de ContAgro.
   - Reconoce backups `.zip`, `.bck`, `.bak` y sin extensión, con fecha opcional al principio o al final (por ejemplo, `20261127_041121_Mantis_Contagro_0170_0004`).
 - **Actualizar bases** con el último script acumulado de `MantisNet.Databases`: todas las bases del servidor, todas las de un cliente o una sola. Saltea las que ya están al día y recrea las vistas de la Comun en las ContAgro.
-- **Configuración** (`ActualizadorBases.toml` junto al exe): rutas, servidor SQL y autenticación Windows o SQL (contraseña cifrada con DPAPI).
+- **Configuración** (`MantisToolbox.toml` junto al exe): rutas, servidor SQL y autenticación Windows o SQL (contraseña cifrada con DPAPI).
 
 El detalle de uso, menús y parámetros está en [README.txt](README.txt).
 
 ## Armado de versiones Win
 
-Módulo de la misma herramienta (menú **Armado de versiones Win**, o `ActualizadorBases win ...` por consola) que automatiza el armado de `Version Minor.Build.Revision.zip` de Mantis Win.
+Módulo de la misma herramienta (menú **Armado de versiones Win**, o `MantisToolbox win ...` por consola) que automatiza el armado de `Version Minor.Build.Revision.zip` de Mantis Win.
 
 **Procedimiento que replica** (verificado contra `Version 59.2052.1.zip` y `MantisNet.Databases`):
 
@@ -35,16 +35,16 @@ La versión es `Comun.ContAgro.Revisión` (ej. `59.2052.2`, como el nombre del Z
 **Consola** (no interactiva, no espera teclas; sin `--si` no modifica nada):
 
 ```powershell
-ActualizadorBases win --completo --dry-run
-ActualizadorBases win --completo --version 59.2053.1 --si
-ActualizadorBases win --pasos versionado,sql-contagro,compilar,empaquetar --si
+MantisToolbox win --completo --dry-run
+MantisToolbox win --completo --version 59.2053.1 --si
+MantisToolbox win --pasos versionado,sql-contagro,compilar,empaquetar --si
 ```
 
 En consola, subir a Dropbox y el commit SVN solo se hacen si se piden (`--dropbox`, `--svn`, con `--si`; mensaje con `--mensaje-svn`), aunque se use `--completo`.
 
 Pasos: `preparar, versionado, sql-comun, sql-contagro, compilar, binarios, scripts, validar, zip, dropbox, svn`. Códigos de salida: 0 correcto, 1 falló una etapa, 2 uso/dependencias/falta de confirmación, 3 validación bloqueante. `--dry-run` muestra todo lo previsto sin escribir ni compilar. `--reemplazar` autoriza a pisar la carpeta de trabajo, acumulados inválidos o un ZIP existente.
 
-**Configuración**: sección `[winforms]` de `ActualizadorBases.toml` (solución, devenv.exe, build, databases, ZIP anteriores, destino y svn.exe), editable desde Configuración.
+**Configuración**: sección `[winforms]` de `MantisToolbox.toml` (solución, devenv.exe, build, databases, ZIP anteriores, destino y svn.exe), editable desde Configuración.
 
 **Limitaciones**
 - Nunca ejecuta SQL contra una base. Dropbox y SVN solo se tocan con confirmación expresa.
@@ -60,7 +60,7 @@ Pasos: `preparar, versionado, sql-comun, sql-contagro, compilar, binarios, scrip
 
 ## Armado de versiones Web
 
-Menú **Armado de versiones Web**, o `ActualizadorBases web ...` por consola. Arma `MantisWeb M.B.R.zip` (ej. `MantisWeb 59.2052.2.zip`) con `dotnet publish -c Release` de `MantisWeb.csproj`, que ya compila Vue, FormatMigrator y el Chromium de Playwright.
+Menú **Armado de versiones Web**, o `MantisToolbox web ...` por consola. Arma `MantisWeb M.B.R.zip` (ej. `MantisWeb 59.2052.2.zip`) con `dotnet publish -c Release` de `MantisWeb.csproj`, que ya compila Vue, FormatMigrator y el Chromium de Playwright.
 
 1. **Verificar:** `dotnet`, `node` y `npm`; avisa si la copia de trabajo SVN tiene cambios sin commitear (se publica lo que hay en disco).
 2. **Restaurar:** `dotnet restore`; `npm ci` solo si falta `node_modules` o cambió `package-lock.json`.
@@ -74,12 +74,12 @@ Menú **Armado de versiones Web**, o `ActualizadorBases web ...` por consola. Ar
 La versión es `Comun.ContAgro.Revisión`, igual que en Win, pero la **Revisión de Web es independiente** de la de Win (se cuenta con los ZIP `MantisWeb ...` de su carpeta de Dropbox). Web no genera acumulativos: si hay un incremental sin acumulativo (Win todavía no armó esa versión), el menú pregunta si armar la sub-versión o la versión que lo incluye.
 
 ```powershell
-ActualizadorBases web --completo --dry-run
-ActualizadorBases web --zip --version 59.2052.2 --si
-ActualizadorBases web --completo --version 59.2052.2 --si --dropbox --svn
+MantisToolbox web --completo --dry-run
+MantisToolbox web --zip --version 59.2052.2 --si
+MantisToolbox web --completo --version 59.2052.2 --si --dropbox --svn
 ```
 
-Config (`[web]` en `ActualizadorBases.toml`): `proyecto`, `dropbox` (por defecto `00B - Actualizacion Mantis Web` dentro de `dropbox`), `destino` (`C:\mantis\versiones\web`), `anteriores`, `conservar_anterior`, `nivel_zip`, `svn`.
+Config (`[web]` en `MantisToolbox.toml`): `proyecto`, `dropbox` (por defecto `00B - Actualizacion Mantis Web` dentro de `dropbox`), `destino` (`C:\mantis\versiones\web`), `anteriores`, `conservar_anterior`, `nivel_zip`, `svn`.
 
 **Limitaciones:** el publish necesita internet (NuGet, Playwright) y unos 3 GB libres; no hay ZIP base, todo se recompila, así que la comparación con el ZIP anterior es solo informativa.
 
@@ -88,9 +88,9 @@ Config (`[web]` en `ActualizadorBases.toml`): `proyecto`, `dropbox` (por defecto
 Requiere Rust (toolchain MSVC) en Windows x64.
 
 ```powershell
-cd actualizador-bases
+cd mantis-toolbox
 cargo build --release
 cargo test --release
 ```
 
-El ejecutable queda en `actualizador-bases\target\release\ActualizadorBases.exe`. Es portable: enlaza el runtime de C de forma estática, así que no necesita el Visual C++ Redistributable.
+El ejecutable queda en `mantis-toolbox\target\release\MantisToolbox.exe`. Es portable: enlaza el runtime de C de forma estática, así que no necesita el Visual C++ Redistributable.

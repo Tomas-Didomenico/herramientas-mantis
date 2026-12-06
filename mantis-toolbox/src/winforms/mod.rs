@@ -8,7 +8,7 @@
 //!   5. Se reemplazan solo los 12 binarios propios y los SQL (como `.dll`, que en realidad son scripts).
 //!   6. Se valida y se genera `Version Minor.Build.Revision.zip` plano.
 //!
-//! Uso desde consola: `ActualizadorBases winforms --help`.
+//! Uso desde consola: `MantisToolbox winforms --help`.
 
 pub mod acumulativo;
 pub mod compilacion;
@@ -122,7 +122,7 @@ fn correr_interactivo(seleccion: Vec<Etapa>) -> Result<()> {
 const AYUDA: &str = "\
 Armado de versiones de Mantis Win.
 
-Uso: ActualizadorBases winforms <modo> [opciones]
+Uso: MantisToolbox winforms <modo> [opciones]
 
 Modos (uno):
   --completo                 todas las etapas

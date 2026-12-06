@@ -2,7 +2,7 @@
 //!
 //! `dotnet publish -c Release` de `MantisWeb.csproj` hace casi todo (compila Vue, FormatMigrator y arma el
 //! Chromium de Playwright); acá se agrega el versionado, la validación, el ZIP, Dropbox y el commit SVN.
-//! Menú: «Armado de versiones Web». Consola: `ActualizadorBases web --completo ...`.
+//! Menú: «Armado de versiones Web». Consola: `MantisToolbox web --completo ...`.
 
 pub mod flujo;
 pub mod proyecto;
@@ -96,7 +96,7 @@ fn correr_interactivo(seleccion: Vec<Etapa>) -> Result<()> {
 const AYUDA: &str = "\
 Armado de versiones de Mantis Web.
 
-Uso: ActualizadorBases web <modo> [opciones]
+Uso: MantisToolbox web <modo> [opciones]
 
 Modos (uno):
   --completo                 todas las etapas

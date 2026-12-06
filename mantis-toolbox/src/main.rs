@@ -1,4 +1,4 @@
-//! Herramientas Mantis - Actualizador de bases de clientes.
+//! Mantis Toolbox (antes «Herramientas Mantis - Actualizador de bases»).
 //!
 //! 1. Pide el número de cliente.
 //! 2. Busca en Dropbox el último backup de Mantis_Comun_NNNN y de cada Mantis_ContAgro_NNNN_EEEE.
@@ -70,14 +70,14 @@ struct Opciones {
     servidor: Conexion,
     dropbox: PathBuf,
     destino: PathBuf,
-    /// Si se leyó ActualizadorBases.toml (para mostrarlo al inicio).
+    /// Si se leyó MantisToolbox.toml (para mostrarlo al inicio).
     config_existe: bool,
     /// Error al armar la conexión desde la configuración (se informa recién al conectar,
     /// así se puede entrar igual al menú Configuración a corregirlo).
     error_conexion: Option<anyhow::Error>,
 }
 
-/// Valores: parámetros > variables de entorno > ActualizadorBases.toml > por defecto.
+/// Valores: parámetros > variables de entorno > MantisToolbox.toml > por defecto.
 fn leer_opciones() -> Result<Opciones> {
     let (mut cfg, config_existe) = config::Config::cargar()?;
 
@@ -129,13 +129,13 @@ fn leer_opciones() -> Result<Opciones> {
             "--config" => abrir_config = true,
             "--scripts" => cfg.scripts = valor()?,
             "--help" | "-h" | "/?" => {
-                println!("Uso: ActualizadorBases [--cliente N] [--contagro N] [--si] [--sin-actualizar] [--scripts RUTA] [--servidor EQUIPO\\INSTANCIA[,PUERTO]] [--dropbox RUTA] [--destino RUTA]");
-                println!("     ActualizadorBases --todas [--si] [--scripts RUTA] [--servidor ...]   actualiza todas las bases del servidor");
-                println!("     ActualizadorBases --actualizar-cliente N [--si] [...]                actualiza todas las bases del cliente N");
-                println!("     ActualizadorBases --base NOMBRE [--si] [...]                         actualiza una sola base");
-                println!("     ActualizadorBases --restaurar-local [--carpeta-local RUTA] [--si]    restaura una base elegida de la carpeta local");
-                println!("     ActualizadorBases --archivo RUTA [--si] [--sin-actualizar]           restaura ese archivo (Comun/ContAgro según el nombre)");
-                println!("     ActualizadorBases --config                                           abre la configuración");
+                println!("Uso: MantisToolbox [--cliente N] [--contagro N] [--si] [--sin-actualizar] [--scripts RUTA] [--servidor EQUIPO\\INSTANCIA[,PUERTO]] [--dropbox RUTA] [--destino RUTA]");
+                println!("     MantisToolbox --todas [--si] [--scripts RUTA] [--servidor ...]   actualiza todas las bases del servidor");
+                println!("     MantisToolbox --actualizar-cliente N [--si] [...]                actualiza todas las bases del cliente N");
+                println!("     MantisToolbox --base NOMBRE [--si] [...]                         actualiza una sola base");
+                println!("     MantisToolbox --restaurar-local [--carpeta-local RUTA] [--si]    restaura una base elegida de la carpeta local");
+                println!("     MantisToolbox --archivo RUTA [--si] [--sin-actualizar]           restaura ese archivo (Comun/ContAgro según el nombre)");
+                println!("     MantisToolbox --config                                           abre la configuración");
                 println!("Configuración guardada en: {}", config::ruta_archivo().display());
                 std::process::exit(0);
             }
@@ -214,9 +214,10 @@ fn banner() {
         let izq = (ancho - largo) / 2;
         format!("║{}{}{}║", " ".repeat(izq), t, " ".repeat(ancho - largo - izq))
     };
-    println!("{}", style(centrar("HERRAMIENTAS MANTIS")).cyan().bold());
-    println!("{}", style(centrar("Actualizador de bases de clientes")).cyan());
+    println!("{}", style(centrar("MANTIS TOOLBOX")).cyan().bold());
+    println!("{}", style(centrar("Herramientas de desarrollo")).cyan());
     println!("{}", style(format!("╚{linea}╝")).cyan());
+    println!("{}", style(format!("v{}", env!("CARGO_PKG_VERSION"))).dim());
 }
 
 fn describir(b: &Backup, dropbox: &Path) -> String {
@@ -263,7 +264,7 @@ async fn main() {
     if args.first().map(String::as_str) == Some("web") {
         std::process::exit(web::cli(&args[1..]));
     }
-    let _ = console::Term::stdout().set_title("Herramientas Mantis - Actualizador de bases");
+    let _ = console::Term::stdout().set_title("Mantis Toolbox");
     banner();
 
     loop {
