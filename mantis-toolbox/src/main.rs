@@ -214,7 +214,7 @@ fn banner() {
         let izq = (ancho - largo) / 2;
         format!("║{}{}{}║", " ".repeat(izq), t, " ".repeat(ancho - largo - izq))
     };
-    println!("{}", style(centrar("MANTIS TOOLBOX")).cyan().bold());
+    println!("{}", style(centrar("⚙  MANTIS TOOLBOX")).cyan().bold());
     println!("{}", style(centrar("Herramientas de desarrollo")).cyan());
     println!("{}", style(format!("╚{linea}╝")).cyan());
     println!("{}", style(format!("v{}", env!("CARGO_PKG_VERSION"))).dim());
@@ -288,7 +288,11 @@ async fn main() {
         }
 
         match volver_al_menu() {
-            Ok(true) => continue,
+            Ok(true) => {
+                let _ = console::Term::stdout().clear_screen();
+                banner();
+                continue;
+            }
             Ok(false) => std::process::exit(codigo),
             Err(e) => {
                 aviso(format!("No se pudo leer la opción: {e}"));
@@ -302,7 +306,14 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
     let tema = ColorfulTheme::default();
 
     // ── 0. Qué hacer (si no vino por parámetro) ───────────────────────────
+    let mut primera = true;
     let mut opt = loop {
+        // Al volver de un submenú se redibuja la pantalla, para que no se acumule el historial
+        if !primera {
+            let _ = Term::stdout().clear_screen();
+            banner();
+        }
+        primera = false;
         let mut opt = leer_opciones()?;
         if opt.abrir_config {
             config::menu_configuracion().await?;
