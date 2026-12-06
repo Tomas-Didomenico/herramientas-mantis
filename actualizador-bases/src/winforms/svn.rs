@@ -111,6 +111,12 @@ pub fn estado(exe: &Path, copia: &Path, ruta: &Path) -> Result<Estado> {
     Ok(clasificar(&out))
 }
 
+/// Líneas de `svn status -q` (solo archivos versionados con cambios) bajo `dir`.
+pub fn cambios_locales(exe: &Path, dir: &Path) -> Result<Vec<String>> {
+    let salida = correr(exe, dir, &["status".as_ref(), "-q".as_ref()])?;
+    Ok(salida.lines().filter(|l| !l.trim().is_empty()).map(str::to_owned).collect())
+}
+
 /// Sube desde `ruta` hasta el ancestro más alto sin versionar (dentro de la copia de trabajo): lo que
 /// hay que agregar para que `ruta` quede versionada.
 pub fn raiz_sin_versionar(exe: &Path, copia: &Path, ruta: &Path) -> Result<PathBuf> {

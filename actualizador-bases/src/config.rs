@@ -23,6 +23,10 @@ pub const SOLUCION_POR_DEFECTO: &str = r"C:\mantis\desarrollo\Mantis.sln";
 pub const VISUAL_STUDIO_POR_DEFECTO: &str = r"C:\Program Files (x86)\Microsoft Visual Studio 9.0\Common7\IDE\devenv.exe";
 pub const BUILD_POR_DEFECTO: &str = r"C:\mantis\desarrollo\build";
 pub const VERSIONES_DESTINO_POR_DEFECTO: &str = r"C:\mantis\versiones";
+pub const ANTERIORES_WIN_POR_DEFECTO: &str = r"C:\mantis\versiones\anteriores\win";
+pub const WEB_PROYECTO_POR_DEFECTO: &str = r"C:\mantis\desarrollo\MantisWeb8.0\MantisWeb\MantisWeb.csproj";
+pub const WEB_DESTINO_POR_DEFECTO: &str = r"C:\mantis\versiones\web";
+pub const WEB_ANTERIORES_POR_DEFECTO: &str = r"C:\mantis\versiones\anteriores\web";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -98,6 +102,47 @@ pub struct ConfigWinforms {
     pub destino: String,
     /// svn.exe para el commit de la versión. Vacío = autodetectar (PATH, TortoiseSVN, SlikSvn).
     pub svn: String,
+    /// Carpeta local donde queda el ZIP anterior que se saca de Dropbox (se guarda uno solo).
+    pub anteriores: String,
+    /// Al subir una versión nueva: guardar la anterior en `anteriores` (true) o eliminarla (false).
+    pub conservar_anterior: bool,
+}
+
+/// Sección `[web]`: armado de versiones de Mantis Web (`MantisWeb M.B.R.zip`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConfigWeb {
+    /// MantisWeb.csproj (la versión está en su `<Version>`).
+    pub proyecto: String,
+    /// Carpeta de Dropbox con los ZIP de Mantis Web (por defecto, `00B - Actualizacion Mantis Web` dentro de `dropbox`).
+    pub dropbox: String,
+    /// Carpeta donde se publica y se arma el ZIP.
+    pub destino: String,
+    /// Carpeta local donde queda el ZIP anterior que se saca de Dropbox (se guarda uno solo).
+    pub anteriores: String,
+    pub conservar_anterior: bool,
+    /// Nivel de compresión deflate (1-9) para los archivos que no vienen ya comprimidos.
+    pub nivel_zip: i64,
+    /// svn.exe (vacío = autodetectar).
+    pub svn: String,
+    /// MantisNet.Databases: se toma de `scripts` (no se guarda en el archivo).
+    #[serde(skip)]
+    pub databases: String,
+}
+
+impl Default for ConfigWeb {
+    fn default() -> Self {
+        ConfigWeb {
+            proyecto: WEB_PROYECTO_POR_DEFECTO.into(),
+            dropbox: web_de(&PathBuf::from(env::var("USERPROFILE").unwrap_or_default()).join("Dropbox").to_string_lossy()),
+            destino: WEB_DESTINO_POR_DEFECTO.into(),
+            anteriores: WEB_ANTERIORES_POR_DEFECTO.into(),
+            conservar_anterior: true,
+            nivel_zip: 9,
+            svn: String::new(),
+            databases: SCRIPTS_POR_DEFECTO.into(),
+        }
+    }
 }
 
 impl Default for ConfigWinforms {
@@ -114,6 +159,8 @@ impl Default for ConfigWinforms {
                 .into_owned(),
             destino: VERSIONES_DESTINO_POR_DEFECTO.into(),
             svn: String::new(),
+            anteriores: ANTERIORES_WIN_POR_DEFECTO.into(),
+            conservar_anterior: true,
         }
     }
 }
@@ -134,12 +181,20 @@ pub struct Config {
     pub actualizar_al_restaurar_local: ActualizarAlRestaurar,
     pub sql: ConfigSql,
     pub winforms: ConfigWinforms,
+    pub web: ConfigWeb,
     /// `winforms.databases` sigue a `scripts` mientras no se haya fijado otra carpeta en `[winforms]`.
     #[serde(skip)]
     pub heredar_databases: bool,
     /// `winforms.versiones_anteriores` sigue a `dropbox` (subcarpeta de versiones) mientras no se haya fijado.
     #[serde(skip)]
     pub heredar_versiones: bool,
+    /// `web.dropbox` sigue a `dropbox` mientras no se haya fijado en `[web]`.
+    #[serde(skip)]
+    pub heredar_web: bool,
+}
+
+fn web_de(dropbox: &str) -> String {
+    Path::new(dropbox).join("00B - Actualizacion Mantis Web").to_string_lossy().into_owned()
 }
 
 fn versiones_de(dropbox: &str) -> String {
@@ -159,8 +214,10 @@ impl Default for Config {
             actualizar_al_restaurar_local: ActualizarAlRestaurar::Preguntar,
             sql: ConfigSql::default(),
             winforms: ConfigWinforms::default(),
+            web: ConfigWeb::default(),
             heredar_databases: true,
             heredar_versiones: true,
+            heredar_web: true,
         }
     }
 }
@@ -204,6 +261,8 @@ impl Config {
         let mut cfg = cfg;
         cfg.heredar_databases = !tiene("databases") || cfg.winforms.databases == cfg.scripts;
         cfg.heredar_versiones = !tiene("versiones_anteriores") || cfg.winforms.versiones_anteriores == versiones_de(&cfg.dropbox);
+        let tiene_web = valor.get("web").and_then(|w| w.get("dropbox")).is_some();
+        cfg.heredar_web = !tiene_web || cfg.web.dropbox == web_de(&cfg.dropbox);
         cfg.aplicar_herencia();
         Ok((cfg, true))
     }
@@ -216,6 +275,19 @@ impl Config {
         if self.heredar_versiones {
             self.winforms.versiones_anteriores = versiones_de(&self.dropbox);
         }
+        if self.heredar_web {
+            self.web.dropbox = web_de(&self.dropbox);
+        }
+        self.web.databases = self.winforms.databases.clone();
+    }
+
+    /// Configuración del armado de versiones Web (misma herencia y variables de entorno que Win).
+    pub fn cargar_web() -> Result<ConfigWeb> {
+        let mut cfg = Config::cargar()?.0;
+        if let Ok(v) = env::var("MANTIS_SCRIPTS") { cfg.scripts = v; }
+        if let Ok(v) = env::var("MANTIS_DROPBOX") { cfg.dropbox = v; }
+        cfg.aplicar_herencia();
+        Ok(cfg.web)
     }
 
     /// Configuración del armado de versiones: archivo + variables `MANTIS_SCRIPTS` / `MANTIS_DROPBOX`

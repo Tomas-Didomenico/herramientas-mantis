@@ -7,8 +7,9 @@ Al abrirlo pregunta qué hacer:
    1. Restaurar bases                            → submenú A
    2. Actualizar bases del servidor              → submenú B
    3. Armado de versiones Win (ZIP de versión, acumulativos SQL, Dropbox y commit SVN)
-   4. Configuración (rutas y conexión a SQL)
-   5. Salir
+   4. Armado de versiones Web (dotnet publish de MantisWeb, ZIP y Dropbox)
+   5. Configuración (rutas y conexión a SQL)
+   6. Salir
 
 A) Restaurar bases (submenú)
 
@@ -61,7 +62,7 @@ Actualización
    Si la base ya está en esa versión o una mayor (GEN_VERSIONCOMUN / Gen_Version), se saltea.
    Si un script falla se informa archivo, lote y línea del error y se sigue con las demás bases.
 
-Configuración (opción 4 del menú, o ActualizadorBases.exe --config)
+Configuración (opción 5 del menú, o ActualizadorBases.exe --config)
    Permite cambiar y guardar:
      - Carpeta de Dropbox              (por defecto %USERPROFILE%\Dropbox)
      - Carpeta donde copiar backups    (por defecto C:\Bases Clientes)
@@ -125,3 +126,8 @@ Armado de versiones Win
 ----------------------------
 Menú "Armado de versiones Win" o consola: ActualizadorBases win --completo --version 59.2053.1 --si [--dropbox] [--svn] [--dry-run]
 Ver README.md (sección "Armado de versiones Win") para etapas, opciones y limitaciones.
+
+Armado de versiones Web
+-----------------------
+Menú "Armado de versiones Web" o consola: ActualizadorBases web --completo --version 59.2052.2 --si [--dropbox] [--svn] [--dry-run]
+Ver README.md (sección "Armado de versiones Web").

@@ -22,6 +22,7 @@ mod archivos;
 mod buscar;
 mod config;
 mod sql;
+mod web;
 mod winforms;
 
 use std::env;
@@ -259,6 +260,9 @@ async fn main() {
     if matches!(args.first().map(String::as_str), Some("winforms" | "win")) {
         std::process::exit(winforms::cli(&args[1..]));
     }
+    if args.first().map(String::as_str) == Some("web") {
+        std::process::exit(web::cli(&args[1..]));
+    }
     let _ = console::Term::stdout().set_title("Herramientas Mantis - Actualizador de bases");
     banner();
 
@@ -314,6 +318,7 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
                 "Restaurar bases",
                 "Actualizar bases del servidor",
                 "Armado de versiones Win",
+                "Armado de versiones Web",
                 "Configuración (rutas y conexión a SQL)",
                 "Salir",
             ])
@@ -380,7 +385,11 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
                 winforms::menu()?;
                 return Ok(()); // el bucle principal ofrece volver al menú
             }
-            3 => config::menu_configuracion().await?, // y vuelve al menú con la config nueva
+            3 => {
+                web::menu()?;
+                return Ok(());
+            }
+            4 => config::menu_configuracion().await?, // y vuelve al menú con la config nueva
             _ => std::process::exit(0),
         }
     };
