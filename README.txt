@@ -1,7 +1,7 @@
 HERRAMIENTAS MANTIS
 ===================
 
-ActualizadorBases.exe
+MantisToolbox.exe
 ---------------------
 Al abrirlo pregunta qué hacer:
    1. Restaurar bases                            → submenú A
@@ -62,7 +62,7 @@ Actualización
    Si la base ya está en esa versión o una mayor (GEN_VERSIONCOMUN / Gen_Version), se saltea.
    Si un script falla se informa archivo, lote y línea del error y se sigue con las demás bases.
 
-Configuración (opción 5 del menú, o ActualizadorBases.exe --config)
+Configuración (opción 5 del menú, o MantisToolbox.exe --config)
    Permite cambiar y guardar:
      - Carpeta de Dropbox              (por defecto %USERPROFILE%\Dropbox)
      - Carpeta donde copiar backups    (por defecto C:\Bases Clientes)
@@ -73,7 +73,7 @@ Configuración (opción 5 del menú, o ActualizadorBases.exe --config)
      - Autenticación: Windows (usuario actual) o SQL Server (usuario y contraseña)
    Tiene "Probar conexión" y "Restablecer valores por defecto".
 
-   Se guarda en ActualizadorBases.toml, al lado del .exe (sigue siendo portable: se copian los dos juntos).
+   Se guarda en MantisToolbox.toml, al lado del .exe (sigue siendo portable: se copian los dos juntos).
    La contraseña se guarda cifrada con DPAPI de Windows: solo la puede leer el mismo usuario en el mismo
    equipo. Si copiás el .toml a otra PC, volvé a cargar la contraseña desde el menú.
 
@@ -91,7 +91,7 @@ Configuración (opción 5 del menú, o ActualizadorBases.exe --config)
      usuario = "sa"
      contrasenia = 'mi_clave'       # texto plano: al guardar desde el menú se reemplaza por la versión cifrada
 
-   Prioridad: parámetros de línea de comando > variables de entorno > ActualizadorBases.toml > por defecto.
+   Prioridad: parámetros de línea de comando > variables de entorno > MantisToolbox.toml > por defecto.
 
 Opciones:
   --config           abre la configuración
@@ -111,23 +111,23 @@ Opciones:
   --sin-actualizar   A1 / A2: solo restaura, no ejecuta los scripts
 
 Ejemplos:
-  ActualizadorBases.exe --cliente 47 --contagro 1
-  ActualizadorBases.exe --archivo "C:\Bases Clientes\0047\Mantis_ContAgro_0047_0002_20261123_000002.zip"
-  ActualizadorBases.exe --actualizar-cliente 47
-  ActualizadorBases.exe --base Mantis_Comun_0122
-  ActualizadorBases.exe --todas --si
+  MantisToolbox.exe --cliente 47 --contagro 1
+  MantisToolbox.exe --archivo "C:\Bases Clientes\0047\Mantis_ContAgro_0047_0002_20261123_000002.zip"
+  MantisToolbox.exe --actualizar-cliente 47
+  MantisToolbox.exe --base Mantis_Comun_0122
+  MantisToolbox.exe --todas --si
 
 Para instancias locales lee el puerto del registro (no necesita SQL Server Browser).
 Para restaurar, el login SQL necesita rol sysadmin o dbcreator.
 
-Código fuente: carpeta actualizador-bases (Rust). Compilar con:  cargo build --release
+Código fuente: carpeta mantis-toolbox (Rust). Compilar con:  cargo build --release
 
 Armado de versiones Win
 ----------------------------
-Menú "Armado de versiones Win" o consola: ActualizadorBases win --completo --version 59.2053.1 --si [--dropbox] [--svn] [--dry-run]
+Menú "Armado de versiones Win" o consola: MantisToolbox win --completo --version 59.2053.1 --si [--dropbox] [--svn] [--dry-run]
 Ver README.md (sección "Armado de versiones Win") para etapas, opciones y limitaciones.
 
 Armado de versiones Web
 -----------------------
-Menú "Armado de versiones Web" o consola: ActualizadorBases web --completo --version 59.2052.2 --si [--dropbox] [--svn] [--dry-run]
+Menú "Armado de versiones Web" o consola: MantisToolbox web --completo --version 59.2052.2 --si [--dropbox] [--svn] [--dry-run]
 Ver README.md (sección "Armado de versiones Web").

@@ -1,4 +1,4 @@
-//! Configuración persistente en `ActualizadorBases.toml`, junto al .exe (sigue siendo portable).
+//! Configuración persistente en `MantisToolbox.toml` (antes `ActualizadorBases.toml`), junto al .exe (sigue siendo portable).
 //!
 //! Prioridad de valores: parámetros de línea de comando > variables de entorno > archivo > por defecto.
 //! La contraseña de SQL se guarda cifrada con DPAPI de Windows (solo la puede descifrar el mismo
@@ -18,7 +18,9 @@ use crate::sql::{Autenticacion, Conexion};
 pub const SERVIDOR_POR_DEFECTO: &str = r".\MANTIS2019";
 pub const DESTINO_POR_DEFECTO: &str = r"C:\Bases Clientes";
 pub const SCRIPTS_POR_DEFECTO: &str = r"C:\mantis\desarrollo\MantisNet.Databases";
-const NOMBRE_ARCHIVO: &str = "ActualizadorBases.toml";
+const NOMBRE_ARCHIVO: &str = "MantisToolbox.toml";
+/// Nombre usado hasta la v1.0.0; se sigue leyendo si no existe el nuevo.
+const NOMBRE_ARCHIVO_ANTERIOR: &str = "ActualizadorBases.toml";
 pub const SOLUCION_POR_DEFECTO: &str = r"C:\mantis\desarrollo\Mantis.sln";
 pub const VISUAL_STUDIO_POR_DEFECTO: &str = r"C:\Program Files (x86)\Microsoft Visual Studio 9.0\Common7\IDE\devenv.exe";
 pub const BUILD_POR_DEFECTO: &str = r"C:\mantis\desarrollo\build";
@@ -233,9 +235,14 @@ pub fn ruta_archivo() -> PathBuf {
 impl Config {
     /// Lee el archivo; si no existe devuelve los valores por defecto. Devuelve también si existía.
     pub fn cargar() -> Result<(Config, bool)> {
-        let ruta = ruta_archivo();
+        let mut ruta = ruta_archivo();
         if !ruta.is_file() {
-            return Ok((Config::default(), false));
+            // Compatibilidad: configuración de las versiones anteriores (se migra al nombre nuevo al guardar)
+            let vieja = ruta.with_file_name(NOMBRE_ARCHIVO_ANTERIOR);
+            if !vieja.is_file() {
+                return Ok((Config::default(), false));
+            }
+            ruta = vieja;
         }
         let texto = fs::read_to_string(&ruta)
             .with_context(|| format!("No se pudo leer la configuración {}", ruta.display()))?;
@@ -306,7 +313,7 @@ impl Config {
         c.aplicar_herencia();
         let cuerpo = toml::to_string_pretty(&c).context("No se pudo serializar la configuración")?;
         let texto = format!(
-            "# Configuración de ActualizadorBases (Herramientas Mantis).\n\
+            "# Configuración de Mantis Toolbox.\n\
              # Se puede editar a mano o desde la opción \"Configuración\" del menú.\n\
              # Rutas entre comillas simples: 'C:\\Bases Clientes'.\n\
              # autenticacion = \"windows\" o \"sql\". La contraseña se guarda cifrada (solo sirve para\n\

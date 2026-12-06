@@ -100,7 +100,7 @@ pub async fn conectar(cx: &Conexion) -> Result<Sql> {
     }
     cfg.trust_cert();
     cfg.database("master");
-    cfg.application_name("Herramientas Mantis - Actualizador de bases");
+    cfg.application_name("Mantis Toolbox");
 
     let tcp = tokio::time::timeout(Duration::from_secs(15), TcpStream::connect_named(&cfg))
         .await

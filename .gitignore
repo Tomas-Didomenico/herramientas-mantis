@@ -7,7 +7,9 @@ target/
 *.pdb
 
 # Configuración local de cada usuario (rutas y contraseña cifrada con DPAPI)
-ActualizadorBases.toml
+MantisToolbox.toml
 
 # Archivos parciales de copias/extracciones
 *.parcial
+
+ActualizadorBases.toml

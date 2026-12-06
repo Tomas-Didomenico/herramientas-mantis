@@ -1,11 +1,11 @@
 [package]
-name = "actualizador-bases"
-version = "1.0.0"
+name = "mantis-toolbox"
+version = "1.1.0"
 edition = "2021"
-description = "Busca el último backup de un cliente Mantis en Dropbox, lo copia a C:\\Bases Clientes y restaura Comun + ContAgro en el SQL Server local."
+description = "Mantis Toolbox: restaura y actualiza bases de clientes Mantis y arma las versiones Win y Web."
 
 [[bin]]
-name = "ActualizadorBases"
+name = "MantisToolbox"
 path = "src/main.rs"
 
 [dependencies]
