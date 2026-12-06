@@ -137,7 +137,8 @@ Opciones:
   --dry-run                  muestra qué haría, sin modificar archivos ni compilar
   --si                       responde sí a las confirmaciones (sin esto, la consola no modifica nada)
   --reemplazar               permite reemplazar la carpeta de trabajo, acumulados inválidos o el ZIP final
-  --dropbox                  además, copia el ZIP a la carpeta de versiones anteriores (Dropbox); requiere --si
+  --dropbox                  además, copia el ZIP a la carpeta de versiones anteriores (Dropbox) y pasa la
+                             versión anterior al respaldo (las más viejas se eliminan); requiere --si
   --svn                      además, hace commit SVN de AssemblyInfo.cs y los acumulativos; requiere --si
   --mensaje-svn TEXTO        mensaje del commit (por defecto «Versión Minor.Build.Revision»)
   --zip-base RUTA            ZIP de la versión anterior (por defecto, el último)

@@ -813,10 +813,8 @@ impl Contexto {
         // Dropbox queda solo con la versión nueva: la anterior pasa a la carpeta local de respaldo (una sola)
         let viejos: Vec<PathBuf> = version::listar_zips(&carpeta)?.into_iter().filter(|z| z.0 < self.version).map(|z| z.1).collect();
         if !viejos.is_empty() {
-            let accion = if self.cfg.conservar_anterior { format!("guardar la última en {}", self.cfg.anteriores) } else { "eliminarlos".to_owned() };
-            let nombres = viejos.iter().filter_map(|v| v.file_name()).map(|n| n.to_string_lossy().into_owned()).collect::<Vec<_>>().join(", ");
-            if self.confirmar(&format!("¿Sacar de Dropbox {nombres} y {accion}?"), true)? {
-                for h in empaquetado::archivar_anteriores(&viejos, Path::new(&self.cfg.anteriores), self.cfg.conservar_anterior)? {
+            if self.confirmar(&empaquetado::pregunta_archivar(&viejos, &self.cfg.anteriores, self.cfg.conservar_anterior), true)? {
+                for h in empaquetado::archivar_anteriores(&viejos, Path::new(&self.cfg.anteriores), self.cfg.conservar_anterior, |n| version::version_de_nombre_zip(n).is_some())? {
                     info(h);
                 }
             }

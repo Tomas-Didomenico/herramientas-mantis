@@ -53,7 +53,7 @@ Pasos: `preparar, versionado, sql-comun, sql-contagro, compilar, binarios, scrip
 - `Mantis.application` y `Mantis.exe.manifest` del ZIP no se actualizan (no hay evidencia de que se regeneren en cada versión).
 - No hay evidencia de que alguna vez se hayan eliminado archivos del ZIP anterior; la herramienta solo avisa si alguno desaparece.
 - La compilación real con VS 2008 no se probó automáticamente.
-- Al subir una versión Win a Dropbox, la anterior pasa a `[winforms] anteriores` (`C:\mantis\versiones\anteriores\win`, una sola; `conservar_anterior = false` la elimina).
+- Al subir una versión Win a Dropbox, la anterior pasa a `[winforms] anteriores` (`C:\mantis\versiones\anteriores\win`, una sola; `conservar_anterior = false` la elimina). Si en Dropbox había varias versiones viejas, las demás se eliminan sin respaldo (la confirmación lo dice). La carpeta de respaldo no puede ser la de Dropbox, y en ella solo se borran ZIP con el mismo formato de nombre.
 - `NCalc.dll` (de `Evaluant.Calculator`) no se reemplaza: se conserva la del ZIP anterior (se compila a `build` pero no está entre los 12 binarios propios). Si cambia ese proyecto, hay que revisarlo a mano.
 - Los binarios de `build` solo se aceptan si se compilaron en la misma corrida o si `Mantis.exe` coincide con `Mantis\obj\Release\Mantis.exe` y `MantisPdfGen.exe` con su `bin\Release`; el PostBuild copia también en Debug, así que no se distingue Debug de Release.
 - `[winforms] databases` y `versiones_anteriores` siguen a `scripts` y `dropbox` (y a `MANTIS_SCRIPTS` / `MANTIS_DROPBOX`) mientras no se fijen en `[winforms]`.
