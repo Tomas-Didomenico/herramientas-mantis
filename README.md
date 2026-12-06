@@ -53,9 +53,35 @@ Pasos: `preparar, versionado, sql-comun, sql-contagro, compilar, binarios, scrip
 - `Mantis.application` y `Mantis.exe.manifest` del ZIP no se actualizan (no hay evidencia de que se regeneren en cada versión).
 - No hay evidencia de que alguna vez se hayan eliminado archivos del ZIP anterior; la herramienta solo avisa si alguno desaparece.
 - La compilación real con VS 2008 no se probó automáticamente.
+- Al subir una versión Win a Dropbox, la anterior pasa a `[winforms] anteriores` (`C:\mantis\versiones\anteriores\win`, una sola; `conservar_anterior = false` la elimina).
 - `NCalc.dll` (de `Evaluant.Calculator`) no se reemplaza: se conserva la del ZIP anterior (se compila a `build` pero no está entre los 12 binarios propios). Si cambia ese proyecto, hay que revisarlo a mano.
 - Los binarios de `build` solo se aceptan si se compilaron en la misma corrida o si `Mantis.exe` coincide con `Mantis\obj\Release\Mantis.exe` y `MantisPdfGen.exe` con su `bin\Release`; el PostBuild copia también en Debug, así que no se distingue Debug de Release.
 - `[winforms] databases` y `versiones_anteriores` siguen a `scripts` y `dropbox` (y a `MANTIS_SCRIPTS` / `MANTIS_DROPBOX`) mientras no se fijen en `[winforms]`.
+
+## Armado de versiones Web
+
+Menú **Armado de versiones Web**, o `ActualizadorBases web ...` por consola. Arma `MantisWeb M.B.R.zip` (ej. `MantisWeb 59.2052.2.zip`) con `dotnet publish -c Release` de `MantisWeb.csproj`, que ya compila Vue, FormatMigrator y el Chromium de Playwright.
+
+1. **Verificar:** `dotnet`, `node` y `npm`; avisa si la copia de trabajo SVN tiene cambios sin commitear (se publica lo que hay en disco).
+2. **Restaurar:** `dotnet restore`; `npm ci` solo si falta `node_modules` o cambió `package-lock.json`.
+3. **Versión:** cambia `<Version>` del csproj (con respaldo y rollback si algo falla).
+4. **Publicar:** `dotnet publish -c Release -o <carpeta de trabajo>`; el log queda en `logs\`.
+5. **Validar:** versión de `MantisWeb.dll`, archivos clave (incluye `wwwroot\vue\index.html`) y que no viajen `appsettings.json`, `.pfx`, `.bak` ni `node_modules`.
+6. **ZIP:** deflate (nivel configurable) sin recomprimir lo ya comprimido (`.gz`, `.br`, `.png`…); se prueba la integridad y se calcula el SHA-256.
+7. **Dropbox (opcional):** copia el ZIP a `00B - Actualizacion Mantis Web`, verifica el hash y saca de ahí la versión anterior: queda en `C:\mantis\versiones\anteriores\web` (se guarda **una sola**; con `conservar_anterior = false` se elimina).
+8. **SVN (opcional):** commit del csproj con `svn.exe`.
+
+La versión es `Comun.ContAgro.Revisión`, igual que en Win, pero la **Revisión de Web es independiente** de la de Win (se cuenta con los ZIP `MantisWeb ...` de su carpeta de Dropbox). Web no genera acumulativos: si hay un incremental sin acumulativo (Win todavía no armó esa versión), el menú pregunta si armar la sub-versión o la versión que lo incluye.
+
+```powershell
+ActualizadorBases web --completo --dry-run
+ActualizadorBases web --zip --version 59.2052.2 --si
+ActualizadorBases web --completo --version 59.2052.2 --si --dropbox --svn
+```
+
+Config (`[web]` en `ActualizadorBases.toml`): `proyecto`, `dropbox` (por defecto `00B - Actualizacion Mantis Web` dentro de `dropbox`), `destino` (`C:\mantis\versiones\web`), `anteriores`, `conservar_anterior`, `nivel_zip`, `svn`.
+
+**Limitaciones:** el publish necesita internet (NuGet, Playwright) y unos 3 GB libres; no hay ZIP base, todo se recompila, así que la comparación con el ZIP anterior es solo informativa.
 
 ## Compilar
 

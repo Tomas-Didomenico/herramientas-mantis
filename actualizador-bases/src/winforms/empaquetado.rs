@@ -110,7 +110,7 @@ pub fn comparar(anterior: &BTreeMap<String, String>, nuevo: &BTreeMap<String, St
     c
 }
 
-fn fecha_zip(t: SystemTime) -> Option<zip::DateTime> {
+pub fn fecha_zip(t: SystemTime) -> Option<zip::DateTime> {
     let d: DateTime<Local> = t.into();
     zip::DateTime::from_date_and_time(u16::try_from(d.year()).ok()?, d.month() as u8, d.day() as u8, d.hour() as u8, d.minute() as u8, d.second() as u8).ok()
 }
@@ -171,9 +171,69 @@ pub fn mover_zip(tmp: &Path, destino: &Path, reemplazar: bool) -> Result<()> {
     Ok(())
 }
 
+/// Saca los ZIP anteriores de la carpeta publicada (Dropbox). `viejos` va de menor a mayor versión.
+/// Con `conservar`, el más nuevo queda en `anteriores` (verificado por SHA-256) y esa carpeta guarda
+/// **un solo** ZIP: se borra cualquier otro. Sin `conservar`, todos se eliminan. Devuelve lo que hizo.
+pub fn archivar_anteriores(viejos: &[PathBuf], anteriores: &Path, conservar: bool) -> Result<Vec<String>> {
+    let mut hecho = Vec::new();
+    let Some((ultimo, resto)) = viejos.split_last() else { return Ok(hecho) };
+    let mut guardado: Option<PathBuf> = None;
+    if conservar {
+        fs::create_dir_all(anteriores).with_context(|| format!("No se pudo crear {}", anteriores.display()))?;
+        let destino = anteriores.join(ultimo.file_name().context("ZIP sin nombre")?);
+        let hash = sha256_archivo(ultimo)?;
+        let tmp = destino.with_extension("zip.parcial");
+        let _ = fs::remove_file(&tmp);
+        fs::copy(ultimo, &tmp).with_context(|| format!("No se pudo copiar {} a {}", ultimo.display(), anteriores.display()))?;
+        if sha256_archivo(&tmp)? != hash {
+            let _ = fs::remove_file(&tmp);
+            bail!("La copia de respaldo de {} no coincide (SHA-256 distinto): no se tocó nada", ultimo.display());
+        }
+        let _ = fs::remove_file(&destino);
+        fs::rename(&tmp, &destino)?;
+        hecho.push(format!("Respaldo: {}", destino.display()));
+        guardado = Some(destino);
+    }
+    // Recién con el respaldo verificado se saca lo viejo de la carpeta publicada
+    for v in resto.iter().chain(std::iter::once(ultimo)) {
+        fs::remove_file(v).with_context(|| format!("No se pudo borrar {}", v.display()))?;
+        hecho.push(format!("Se quitó de la carpeta publicada: {}", v.display()));
+    }
+    if let (Some(g), Ok(rd)) = (&guardado, fs::read_dir(anteriores)) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p != *g && p.extension().map_or(false, |x| x.eq_ignore_ascii_case("zip")) {
+                fs::remove_file(&p)?;
+                hecho.push(format!("Respaldo anterior eliminado (se guarda uno solo): {}", p.display()));
+            }
+        }
+    }
+    Ok(hecho)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn archivar_deja_un_solo_respaldo_y_saca_lo_viejo() {
+        let t = tempfile::tempdir().unwrap();
+        let (drop, ant) = (t.path().join("drop"), t.path().join("ant"));
+        fs::create_dir_all(&drop).unwrap();
+        fs::create_dir_all(&ant).unwrap();
+        fs::write(ant.join("Version 1.1.1.zip"), b"respaldo viejo").unwrap();
+        let (a, b2) = (drop.join("Version 1.1.2.zip"), drop.join("Version 1.1.3.zip"));
+        fs::write(&a, b"a").unwrap();
+        fs::write(&b2, b"b").unwrap();
+        archivar_anteriores(&[a.clone(), b2.clone()], &ant, true).unwrap();
+        assert!(!a.exists() && !b2.exists());
+        assert_eq!(fs::read(ant.join("Version 1.1.3.zip")).unwrap(), b"b");
+        assert_eq!(fs::read_dir(&ant).unwrap().count(), 1);
+        // sin conservar: solo se elimina
+        fs::write(&a, b"a").unwrap();
+        archivar_anteriores(&[a.clone()], &ant, false).unwrap();
+        assert!(!a.exists());
+    }
+
 
     fn zip_de_prueba(ruta: &Path, entradas: &[(&str, &[u8])]) {
         let mut zw = ZipWriter::new(File::create(ruta).unwrap());
