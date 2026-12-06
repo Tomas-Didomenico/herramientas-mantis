@@ -92,9 +92,11 @@ fn correr(exe: &Path, copia: &Path, args: &[&OsStr]) -> Result<String> {
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
-/// W155007: la ruta está dentro de una carpeta sin versionar; `svn status` no imprime nada en stdout.
+/// La ruta está dentro de una carpeta sin versionar: `svn status` no imprime nada en stdout y avisa por
+/// stderr W155007 (versiones viejas) o W155010 "node was not found" (svn 1.15, verificado). Solo se consulta
+/// por archivos que existen, así que "no encontrado" significa "sin versionar".
 pub fn es_ruta_sin_copia_de_trabajo(stderr: &str) -> bool {
-    stderr.contains("W155007") || stderr.contains("is not a working copy")
+    stderr.contains("W155007") || stderr.contains("W155010") || stderr.contains("is not a working copy")
 }
 
 pub fn estado(exe: &Path, copia: &Path, ruta: &Path) -> Result<Estado> {
@@ -163,6 +165,7 @@ mod tests {
     #[test]
     fn detecta_ruta_en_carpeta_sin_versionar() {
         assert!(es_ruta_sin_copia_de_trabajo("svn: warning: W155007: 'x' is not a working copy"));
+        assert!(es_ruta_sin_copia_de_trabajo("svn: warning: W155010: The node 'x' was not found."));
         assert!(!es_ruta_sin_copia_de_trabajo("svn: E170013: Unable to connect"));
     }
 
