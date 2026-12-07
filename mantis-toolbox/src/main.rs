@@ -703,16 +703,13 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
 
     // ── 9. Fin ────────────────────────────────────────────────────────────
     println!();
+    // Restaurada pero sin actualizar: es un error (código 1) para que scripts y el MCP lo detecten
     if !errores_actualizacion.is_empty() {
-        println!(
-            "{} {}",
-            style("⚠ ATENCIÓN").yellow().bold().reverse(),
-            style(format!(
-                "Restauración OK, pero falló la actualización de: {}",
-                errores_actualizacion.join(", ")
-            ))
-            .yellow()
-            .bold()
+        info(format!("Backups guardados en {}", carpeta_cliente.display()));
+        bail!(
+            "Cliente {cliente}: {} restaurada(s), pero falló la actualización de: {}",
+            restauradas.join(" + "),
+            errores_actualizacion.join(", ")
         );
     }
     println!(
@@ -990,13 +987,7 @@ async fn modo_restaurar_local(
 
     println!();
     if !errores.is_empty() {
-        println!(
-            "{} {}",
-            style("⚠ ATENCIÓN").yellow().bold().reverse(),
-            style(format!("Restauración OK, pero falló la actualización de: {}", errores.join(", ")))
-                .yellow()
-                .bold()
-        );
+        bail!("{base} restaurada, pero falló la actualización de: {}", errores.join(", "));
     }
     println!(
         "{} {}",
