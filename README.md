@@ -35,6 +35,7 @@ La versión es `Comun.ContAgro.Revisión` (ej. `59.2052.2`, como el nombre del Z
 **Consola** (no interactiva, no espera teclas; sin `--si` no modifica nada):
 
 ```powershell
+MantisToolbox win --sugerir
 MantisToolbox win --completo --dry-run
 MantisToolbox win --completo --version 59.2053.1 --si
 MantisToolbox win --pasos versionado,sql-contagro,compilar,empaquetar --si
@@ -42,7 +43,7 @@ MantisToolbox win --pasos versionado,sql-contagro,compilar,empaquetar --si
 
 En consola, subir a Dropbox y el commit SVN solo se hacen si se piden (`--dropbox`, `--svn`, con `--si`; mensaje con `--mensaje-svn`), aunque se use `--completo`.
 
-Pasos: `preparar, versionado, sql-comun, sql-contagro, compilar, binarios, scripts, validar, zip, dropbox, svn`. Códigos de salida: 0 correcto, 1 falló una etapa, 2 uso/dependencias/falta de confirmación, 3 validación bloqueante. `--dry-run` muestra todo lo previsto sin escribir ni compilar. `--reemplazar` autoriza a pisar la carpeta de trabajo, acumulados inválidos o un ZIP existente.
+Pasos: `preparar, versionado, sql-comun, sql-contagro, compilar, binarios, scripts, validar, zip, dropbox, svn`. Códigos de salida: 0 correcto, 1 falló una etapa, 2 uso/dependencias/falta de confirmación, 3 validación bloqueante. `--dry-run` muestra todo lo previsto sin escribir ni compilar. `--reemplazar` autoriza a pisar la carpeta de trabajo, acumulados inválidos o un ZIP existente. `--sugerir` solo muestra la versión propuesta y lo detectado (Win y Web), sin modificar nada.
 
 **Configuración**: sección `[winforms]` de `MantisToolbox.toml` (solución, devenv.exe, build, databases, ZIP anteriores, destino y svn.exe), editable desde Configuración.
 
@@ -74,6 +75,7 @@ Menú **Armado de versiones Web**, o `MantisToolbox web ...` por consola. Arma `
 La versión es `Comun.ContAgro.Revisión`, igual que en Win, pero la **Revisión de Web es independiente** de la de Win (se cuenta con los ZIP `MantisWeb ...` de su carpeta de Dropbox). Web no genera acumulativos: si hay un incremental sin acumulativo (Win todavía no armó esa versión), el menú pregunta si armar la sub-versión o la versión que lo incluye.
 
 ```powershell
+MantisToolbox web --sugerir
 MantisToolbox web --completo --dry-run
 MantisToolbox web --zip --version 59.2052.2 --si
 MantisToolbox web --completo --version 59.2052.2 --si --dropbox --svn

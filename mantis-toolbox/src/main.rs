@@ -26,6 +26,7 @@ mod web;
 mod winforms;
 
 use std::env;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -66,6 +67,8 @@ struct Opciones {
     /// Al restaurar desde la carpeta local: preguntar o actualizar automáticamente.
     actualizar_local: config::ActualizarAlRestaurar,
     abrir_config: bool,
+    /// Solo lista las bases del servidor con su versión (no modifica nada).
+    listar: bool,
     scripts: PathBuf,
     servidor: Conexion,
     dropbox: PathBuf,
@@ -95,6 +98,7 @@ fn leer_opciones() -> Result<Opciones> {
     let mut sin_actualizar = false;
     let mut actualizar: Option<Alcance> = None;
     let mut abrir_config = false;
+    let mut listar = false;
     let fijar = |a: Alcance, actual: &mut Option<Alcance>| -> Result<()> {
         if actual.is_some() {
             bail!("Usá solo una de --todas, --actualizar-cliente o --base");
@@ -127,6 +131,7 @@ fn leer_opciones() -> Result<Opciones> {
             }
             "--carpeta-local" => cfg.backups_locales = valor()?,
             "--config" => abrir_config = true,
+            "--listar" => listar = true,
             "--scripts" => cfg.scripts = valor()?,
             "--help" | "-h" | "/?" => {
                 println!("Uso: MantisToolbox [--cliente N] [--contagro N] [--si] [--sin-actualizar] [--scripts RUTA] [--servidor EQUIPO\\INSTANCIA[,PUERTO]] [--dropbox RUTA] [--destino RUTA]");
@@ -135,7 +140,9 @@ fn leer_opciones() -> Result<Opciones> {
                 println!("     MantisToolbox --base NOMBRE [--si] [...]                         actualiza una sola base");
                 println!("     MantisToolbox --restaurar-local [--carpeta-local RUTA] [--si]    restaura una base elegida de la carpeta local");
                 println!("     MantisToolbox --archivo RUTA [--si] [--sin-actualizar]           restaura ese archivo (Comun/ContAgro según el nombre)");
+                println!("     MantisToolbox --listar [--servidor ...]                         lista las bases del servidor y su versión (no modifica nada)");
                 println!("     MantisToolbox --config                                           abre la configuración");
+                println!("Sin terminal (scripts, MCP) no se pregunta nada: si falta un dato o la confirmación (--si), sale con código 2.");
                 println!("Configuración guardada en: {}", config::ruta_archivo().display());
                 std::process::exit(0);
             }
@@ -144,6 +151,9 @@ fn leer_opciones() -> Result<Opciones> {
     }
     if actualizar.is_some() && (cliente.is_some() || sin_actualizar || restaurar_local) {
         bail!("--todas / --actualizar-cliente / --base no se combinan con --cliente, --restaurar-local / --archivo ni --sin-actualizar");
+    }
+    if listar && (actualizar.is_some() || cliente.is_some() || restaurar_local) {
+        bail!("--listar no se combina con otras acciones");
     }
     if restaurar_local && cliente.is_some() {
         bail!("--restaurar-local / --archivo no se combinan con --cliente (restaurar desde Dropbox)");
@@ -168,6 +178,7 @@ fn leer_opciones() -> Result<Opciones> {
         backups_locales,
         actualizar_local: cfg.actualizar_al_restaurar_local,
         abrir_config,
+        listar,
         scripts: PathBuf::from(&cfg.scripts),
         servidor,
         dropbox: PathBuf::from(&cfg.dropbox),
@@ -205,6 +216,37 @@ fn info(t: impl AsRef<str>) {
     println!("  {} {}", style("•").dim(), t.as_ref());
 }
 
+/// Falta un dato o una confirmación que sin terminal no se puede pedir: sale con código 2 (como `win` y `web`).
+#[derive(Debug)]
+struct FaltaDato(String);
+
+impl std::fmt::Display for FaltaDato {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for FaltaDato {}
+
+/// Sin terminal (scripts, MCP) no se puede preguntar nada.
+fn sin_terminal() -> bool {
+    !std::io::stdin().is_terminal()
+}
+
+/// Llamar antes de cada pregunta: sin terminal, falla diciendo qué parámetro falta (y sus opciones).
+fn sin_preguntar(falta: impl FnOnce() -> String) -> Result<()> {
+    if sin_terminal() {
+        return Err(FaltaDato(falta()).into());
+    }
+    Ok(())
+}
+
+/// Confirmación antes de modificar (por defecto sí); sin terminal hace falta --si.
+fn confirmar(pregunta: &str) -> Result<bool> {
+    sin_preguntar(|| format!("{pregunta} Sin terminal hace falta --si para continuar: no se modificó nada."))?;
+    Ok(Confirm::with_theme(&ColorfulTheme::default()).with_prompt(pregunta).default(true).interact()?)
+}
+
 fn banner() {
     let ancho = 62;
     let linea = "═".repeat(ancho);
@@ -238,6 +280,9 @@ fn avisar_si_viejo(b: &Backup) {
 }
 
 fn pausa_final() {
+    if sin_terminal() {
+        return;
+    }
     println!();
     println!("{}", style("Presioná Enter para salir...").dim());
     let _ = Term::stdout().read_line();
@@ -271,6 +316,11 @@ async fn main() {
         let mut desde_menu = false;
         let codigo = match ejecutar(&mut desde_menu).await {
             Ok(()) => 0,
+            Err(e) if e.is::<FaltaDato>() => {
+                println!();
+                println!("{} {e}", style("✖ FALTA:").red().bold());
+                2
+            }
             Err(e) => {
                 println!();
                 println!("{} {}", style("✖ ERROR:").red().bold(), style(format!("{e}")).red());
@@ -319,9 +369,10 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
             config::menu_configuracion().await?;
             return Ok(());
         }
-        if opt.actualizar.is_some() || opt.cliente.is_some() || opt.restaurar_local {
+        if opt.actualizar.is_some() || opt.cliente.is_some() || opt.restaurar_local || opt.listar {
             break opt;
         }
+        sin_preguntar(|| "Sin terminal indicá qué hacer por parámetros (usá --help).".into())?;
         *desde_menu = true;
         println!();
         let eleccion = Select::with_theme(&tema)
@@ -406,7 +457,7 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
         }
     };
     // Solo "Restaurar un cliente desde Dropbox" usa Dropbox
-    let usa_dropbox = opt.actualizar.is_none() && !opt.restaurar_local;
+    let usa_dropbox = opt.actualizar.is_none() && !opt.restaurar_local && !opt.listar;
     // Actualizar sin scripts no tiene sentido; restaurar sí (se restaura sin actualizar)
     let solo_servidor = opt.actualizar.is_some();
 
@@ -468,6 +519,10 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
         (sc, sa)
     };
 
+    if opt.listar {
+        drop(conexion);
+        return listar_bases(&opt, &script_comun, &script_contagro).await;
+    }
     if let Some(alcance) = opt.actualizar.clone() {
         drop(conexion);
         return modo_actualizar(&opt, alcance, &script_comun, &script_contagro).await;
@@ -482,6 +537,7 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
     let cliente = match &opt.cliente {
         Some(c) => normalizar_cliente(c)?,
         None => loop {
+            sin_preguntar(|| "Falta el número de cliente: --cliente N (ej: 47 o 0047).".into())?;
             let entrada: String = Input::with_theme(&tema)
                 .with_prompt("Número de cliente (ej: 47 o 0047)")
                 .interact_text()?;
@@ -537,6 +593,12 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
                 }
                 bail!("No hay backups de la ContAgro {n} para el cliente {cliente}");
             }
+            sin_preguntar(|| {
+                format!(
+                    "Falta qué ContAgro restaurar: --contagro N (0 = ninguna). Opciones: {}",
+                    resultado.contagros.keys().map(|k| k.to_string()).collect::<Vec<_>>().join(", ")
+                )
+            })?;
             let entrada: String = Input::with_theme(&tema)
                 .with_prompt("¿Qué ContAgro restaurar? (Enter = por defecto, 0 = ninguna)")
                 .default(por_defecto.to_string())
@@ -607,12 +669,7 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
         aviso("Las bases marcadas se van a sobrescribir y se desconectará a quien las esté usando.");
     }
     println!();
-    if !opt.sin_confirmar
-        && !Confirm::with_theme(&tema)
-        .with_prompt("¿Continuar con la restauración?")
-        .default(true)
-        .interact()?
-    {
+    if !opt.sin_confirmar && !confirmar("¿Continuar con la restauración?")? {
         aviso("Operación cancelada por el usuario.");
         return Ok(());
     }
@@ -646,16 +703,13 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
 
     // ── 9. Fin ────────────────────────────────────────────────────────────
     println!();
+    // Restaurada pero sin actualizar: es un error (código 1) para que scripts y el MCP lo detecten
     if !errores_actualizacion.is_empty() {
-        println!(
-            "{} {}",
-            style("⚠ ATENCIÓN").yellow().bold().reverse(),
-            style(format!(
-                "Restauración OK, pero falló la actualización de: {}",
-                errores_actualizacion.join(", ")
-            ))
-            .yellow()
-            .bold()
+        info(format!("Backups guardados en {}", carpeta_cliente.display()));
+        bail!(
+            "Cliente {cliente}: {} restaurada(s), pero falló la actualización de: {}",
+            restauradas.join(" + "),
+            errores_actualizacion.join(", ")
         );
     }
     println!(
@@ -731,7 +785,9 @@ async fn restaurar_un_backup(opt: &Opciones, backup: &Backup, base: &str, carpet
                 aviso(format!(
                     "¡Ojo! El backup es de la base '{original}' pero por el nombre del archivo se restauraría como '{base}' (Comun ↔ ContAgro)."
                 ));
+                // Con --si o sin terminal no se arriesga: se cancela
                 if opt.sin_confirmar
+                    || sin_terminal()
                     || !Confirm::with_theme(&ColorfulTheme::default())
                         .with_prompt("¿Restaurar igual?")
                         .default(false)
@@ -810,6 +866,9 @@ async fn modo_restaurar_local(
                     )
                 })
                 .collect();
+            sin_preguntar(|| {
+                format!("Falta qué backup restaurar: --archivo RUTA. Opciones:\n    {}", lista.iter().map(|b| b.ruta.display().to_string()).collect::<Vec<_>>().join("\n    "))
+            })?;
             println!();
             let i = FuzzySelect::with_theme(&tema)
                 .with_prompt("¿Qué backup restaurar? (escribí para filtrar, ej: 0047 o contagro)")
@@ -879,7 +938,7 @@ async fn modo_restaurar_local(
                     true
                 }
                 // Con --si no se pregunta nada: se toma la respuesta por defecto (sí)
-                config::ActualizarAlRestaurar::Preguntar if opt.sin_confirmar => {
+                config::ActualizarAlRestaurar::Preguntar if opt.sin_confirmar || sin_terminal() => {
                     info(format!("Después se ejecuta {nombre_script} (v{}) sobre {base}", s.version));
                     true
                 }
@@ -904,12 +963,7 @@ async fn modo_restaurar_local(
         info(format!("Y se recrean las vistas de la Comun en: {}", contagros_cliente.join(", ")));
     }
     println!();
-    if !opt.sin_confirmar
-        && !Confirm::with_theme(&tema)
-            .with_prompt("¿Continuar con la restauración?")
-            .default(true)
-            .interact()?
-    {
+    if !opt.sin_confirmar && !confirmar("¿Continuar con la restauración?")? {
         aviso("Operación cancelada por el usuario.");
         return Ok(());
     }
@@ -933,13 +987,7 @@ async fn modo_restaurar_local(
 
     println!();
     if !errores.is_empty() {
-        println!(
-            "{} {}",
-            style("⚠ ATENCIÓN").yellow().bold().reverse(),
-            style(format!("Restauración OK, pero falló la actualización de: {}", errores.join(", ")))
-                .yellow()
-                .bold()
-        );
+        bail!("{base} restaurada, pero falló la actualización de: {}", errores.join(", "));
     }
     println!(
         "{} {}",
@@ -1152,12 +1200,26 @@ fn elegir_cliente(
             )
         })
         .collect();
+    sin_preguntar(|| format!("Falta el cliente: --actualizar-cliente N. Clientes con bases: {}", clientes.keys().copied().collect::<Vec<_>>().join(", ")))?;
     let i = FuzzySelect::with_theme(&ColorfulTheme::default())
         .with_prompt("¿Qué cliente? (escribí para filtrar, ej: 0047)")
         .items(&items)
         .default(0)
         .interact()?;
     Ok(clientes.keys().nth(i).unwrap().to_string())
+}
+
+/// `--listar`: bases del servidor con su versión y si tienen actualización pendiente. No modifica nada.
+async fn listar_bases(opt: &Opciones, sc: &Option<actualizar::Script>, sa: &Option<actualizar::Script>) -> Result<()> {
+    titulo(&format!("Bases de {}", opt.servidor));
+    let bases = inventario_bases(&opt.servidor).await?;
+    for b in &bases {
+        info(format!("{:<32} {}", b.nombre, b.estado_color(sc, sa)));
+    }
+    let pendientes = bases.iter().filter(|b| b.pendiente(sc, sa)).count();
+    println!();
+    ok(format!("{} base(s); {pendientes} para actualizar", bases.len()));
+    Ok(())
 }
 
 /// Menú "Actualizar": todas las bases, las de un cliente o una sola.
@@ -1211,6 +1273,7 @@ async fn modo_actualizar(
             (vec![b], b.nombre.clone())
         }
         Alcance::Base(None) => {
+            sin_preguntar(|| format!("Falta la base: --base NOMBRE. Bases: {}", bases.iter().map(|b| b.nombre.as_str()).collect::<Vec<_>>().join(", ")))?;
             let cliente = elegir_cliente(&bases, sc, sa)?;
             let del_cliente: Vec<&BaseServidor> =
                 bases.iter().filter(|b| b.cliente.as_deref() == Some(cliente.as_str())).collect();
@@ -1267,12 +1330,7 @@ async fn modo_actualizar(
     if !solo_vistas.is_empty() {
         info(format!("Luego se recrean las vistas de la Comun en: {}", solo_vistas.join(", ")));
     }
-    if !opt.sin_confirmar
-        && !Confirm::with_theme(&tema)
-            .with_prompt(format!("¿Actualizar {titulo_sel}?"))
-            .default(true)
-            .interact()?
-    {
+    if !opt.sin_confirmar && !confirmar(&format!("¿Actualizar {titulo_sel}?"))? {
         aviso("Operación cancelada por el usuario.");
         return Ok(());
     }
