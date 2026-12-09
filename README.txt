@@ -17,6 +17,8 @@ A1) Un cliente desde Dropbox (Comun + ContAgro, último backup)
    1. Pide el número de cliente (47 o 0047).
    2. Busca en %USERPROFILE%\Dropbox los backups más recientes de Mantis_Comun_NNNN y de cada Mantis_ContAgro_NNNN_EEEE
       (.zip, .bck, .bak o sin extensión; con fecha al principio o al final del nombre).
+      También usa los backups completos <Razón social>_NNNN__Bck_AAAAMMDD_HHMMSS.zip: abre solo el más nuevo
+      (si está solo en línea, Dropbox lo descarga) y compite por fecha con los backups sueltos.
    3. Pregunta qué ContAgro restaurar (Enter = 1, 0 = ninguna).
    4. Copia los backups a C:\Bases Clientes\NNNN, los descomprime y restaura Mantis_Comun_NNNN y Mantis_ContAgro_NNNN_EEEE
       (si ya existen se reemplazan; si ya estaban copiados no se vuelven a bajar).
@@ -31,6 +33,9 @@ A2) Una base desde la carpeta local
         ...Mantis_Comun_NNNN...        → Mantis_Comun_NNNN
         ...Mantis_ContAgro_NNNN_EEEE... → Mantis_ContAgro_NNNN_EEEE  (EEEE = número de ContAgro)
       Los archivos con otro nombre se ignoran (se avisa cuántos).
+      Los backups completos de Mantis (<Razón social>_NNNN__Bck_AAAAMMDD_HHMMSS.zip) aparecen como
+      "Backup completo": al elegirlo muestra qué bases trae (Comun, ContAgro N...) y se marcan cuáles
+      restaurar (por defecto todas; con --si o sin terminal, todas). Se restauran de a una, la Comun primero.
    3. Muestra el resumen (si la base existe se reemplaza), pide confirmación, copia el backup a
       C:\Bases Clientes\NNNN si hace falta, lo descomprime y lo restaura.
    4. Control: antes de restaurar lee qué base trae el backup por dentro. Si el nombre dice Comun y adentro

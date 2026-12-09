@@ -70,9 +70,10 @@ pub fn copiar_con_progreso(origen: &Path, carpeta_destino: &Path) -> Result<(Pat
     Ok((destino, true))
 }
 
-/// Extrae el .bck/.bak contenido en el zip a la misma carpeta. Devuelve la ruta extraída
-/// y si realmente hubo que extraer (false = ya estaba extraído).
-pub fn extraer_backup(zip_path: &Path) -> Result<(PathBuf, bool)> {
+/// Extrae un backup del zip a la misma carpeta. Con `entrada` se extrae ese archivo (backups
+/// completos de Mantis, que traen varias bases); si no, el .bck/.bak que haya, o el único archivo.
+/// Devuelve la ruta extraída y si realmente hubo que extraer (false = ya estaba extraído).
+pub fn extraer_backup(zip_path: &Path, entrada: Option<&str>) -> Result<(PathBuf, bool)> {
     let carpeta = zip_path.parent().context("zip sin carpeta")?;
     let archivo = File::open(zip_path).with_context(|| format!("No se pudo abrir {}", zip_path.display()))?;
     let mut zip = zip::ZipArchive::new(BufReader::new(archivo))
@@ -82,16 +83,26 @@ pub fn extraer_backup(zip_path: &Path) -> Result<(PathBuf, bool)> {
     let mut indice = None;
     for i in 0..zip.len() {
         let e = zip.by_index(i)?;
-        let n = e.name().to_ascii_lowercase();
-        if e.is_file() && (n.ends_with(".bck") || n.ends_with(".bak")) {
+        if !e.is_file() {
+            continue;
+        }
+        let elegido = match entrada {
+            Some(nombre) => e.name() == nombre,
+            None => {
+                let n = e.name().to_ascii_lowercase();
+                n.ends_with(".bck") || n.ends_with(".bak")
+            }
+        };
+        if elegido {
             indice = Some(i);
             break;
         }
     }
-    let indice = match indice {
-        Some(i) => i,
-        None if zip.len() == 1 => 0,
-        None => bail!("El zip {} no contiene ningún archivo .bck ni .bak", zip_path.display()),
+    let indice = match (indice, entrada) {
+        (Some(i), _) => i,
+        (None, Some(nombre)) => bail!("El zip {} no contiene el archivo {nombre}", zip_path.display()),
+        (None, None) if zip.len() == 1 => 0,
+        (None, None) => bail!("El zip {} no contiene ningún archivo .bck ni .bak", zip_path.display()),
     };
 
     let mut entrada = zip.by_index(indice)?;

@@ -10,6 +10,7 @@ Herramienta en Rust (`mantis-toolbox/`) para:
   - Un cliente desde Dropbox: busca el último backup de `Mantis_Comun_NNNN` y de cada `Mantis_ContAgro_NNNN_EEEE`, lo copia a `C:\Bases Clientes\NNNN`, lo descomprime y lo restaura.
   - Una base desde una carpeta local: por el nombre del archivo detecta si es Comun o ContAgro, el cliente y el número de ContAgro.
   - Reconoce backups `.zip`, `.bck`, `.bak` y sin extensión, con fecha opcional al principio o al final (por ejemplo, `20261127_041121_Mantis_Contagro_0170_0004`).
+  - Reconoce también el backup completo que genera Mantis (`<Razón social>_NNNN__Bck_AAAAMMDD_HHMMSS.zip`), que trae varias bases adentro: se elige cuáles restaurar.
 - **Actualizar bases** con el último script acumulado de `MantisNet.Databases`: todas las bases del servidor, todas las de un cliente o una sola. Saltea las que ya están al día y recrea las vistas de la Comun en las ContAgro.
 - **Configuración** (`MantisToolbox.toml` junto al exe): rutas, servidor SQL y autenticación Windows o SQL (contraseña cifrada con DPAPI).
 

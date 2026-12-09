@@ -33,7 +33,7 @@ use std::time::Instant;
 use anyhow::{bail, Context, Result};
 use chrono::Local;
 use console::{style, Term};
-use dialoguer::{theme::ColorfulTheme, Confirm, FuzzySelect, Input, Select};
+use dialoguer::{theme::ColorfulTheme, Confirm, FuzzySelect, Input, MultiSelect, Select};
 
 use archivos::formatear_tamanio;
 use buscar::{Backup, TipoBase};
@@ -263,12 +263,11 @@ fn banner() {
 }
 
 fn describir(b: &Backup, dropbox: &Path) -> String {
-    let ruta = b.ruta.strip_prefix(dropbox).unwrap_or(&b.ruta);
     format!(
         "{}  {:>10}  {}",
         style(b.fecha.format("%d/%m/%Y %H:%M")).bold(),
         formatear_tamanio(b.tamanio),
-        style(ruta.display()).dim()
+        style(b.describir_origen(Some(dropbox))).dim()
     )
 }
 
@@ -554,10 +553,13 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
     let dropbox = opt.dropbox.clone();
     let cli = cliente.clone();
     let resultado = tokio::task::spawn_blocking(move || buscar::buscar_backups(&dropbox, &cli)).await??;
+    for a in &resultado.avisos {
+        aviso(a);
+    }
 
     if resultado.archivos_encontrados == 0 {
         bail!(
-            "No se encontró ningún backup del cliente {cliente} en {}.\n      Se buscan archivos tipo 'AAAAMMDD_HHMMSS_Mantis_Comun_{cliente}.zip' y 'Mantis_ContAgro_{cliente}_0001.zip'.",
+            "No se encontró ningún backup del cliente {cliente} en {}.\n      Se buscan archivos tipo 'AAAAMMDD_HHMMSS_Mantis_Comun_{cliente}.zip', 'Mantis_ContAgro_{cliente}_0001.zip'\n      o backups completos '<Razón social>_{cliente}__Bck_AAAAMMDD_HHMMSS.zip'.",
             opt.dropbox.display()
         );
     }
@@ -764,7 +766,9 @@ async fn restaurar_un_backup(opt: &Opciones, backup: &Backup, base: &str, carpet
 
     let archivo_bck = if backup.es_zip() {
         let zip = copiado.clone();
-        let (bck, extraido) = tokio::task::spawn_blocking(move || archivos::extraer_backup(&zip)).await??;
+        let entrada = backup.en_zip.clone();
+        let (bck, extraido) =
+            tokio::task::spawn_blocking(move || archivos::extraer_backup(&zip, entrada.as_deref())).await??;
         if extraido {
             ok(format!("Extraído {}", bck.display()));
         } else {
@@ -816,12 +820,14 @@ async fn modo_restaurar_local(
     script_comun: &Option<actualizar::Script>,
     script_contagro: &Option<actualizar::Script>,
 ) -> Result<()> {
-    use actualizar::TipoScript;
     let tema = ColorfulTheme::default();
 
-    // ── Elegir el backup ──────────────────────────────────────────────────
-    let backup = match &opt.archivo {
-        Some(archivo) => buscar::analizar_archivo(archivo)?,
+    // ── Elegir el backup (o las bases de un backup completo) ──────────────
+    let elegidos: Vec<Backup> = match &opt.archivo {
+        Some(archivo) => match buscar::analizar_archivo(archivo)? {
+            buscar::Archivo::Suelto(b) => vec![b],
+            buscar::Archivo::Paquete(p) => elegir_de_paquete(opt, &p).await?,
+        },
         None => {
             let carpeta = opt.backups_locales.clone().context(
                 "No hay carpeta de bases locales configurada: cargala en el menú Configuración (\"Carpeta de bases locales\") o usá --carpeta-local RUTA.",
@@ -834,7 +840,8 @@ async fn modo_restaurar_local(
             }
             titulo(&format!("Backups en {}", carpeta.display()));
             let c2 = carpeta.clone();
-            let (lista, ignorados) = tokio::task::spawn_blocking(move || buscar::listar_backups(&c2)).await?;
+            let buscar::Escaneo { backups: lista, paquetes, ignorados } =
+                tokio::task::spawn_blocking(move || buscar::listar_backups(&c2)).await?;
             if !ignorados.is_empty() {
                 let ejemplos: Vec<String> = ignorados
                     .iter()
@@ -842,43 +849,138 @@ async fn modo_restaurar_local(
                     .map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned())
                     .collect();
                 aviso(format!(
-                    "{} archivo(s) con nombre no reconocido se ignoran (ej: {}). El nombre tiene que ser Mantis_Comun_NNNN o Mantis_ContAgro_NNNN_EEEE.",
+                    "{} archivo(s) con nombre no reconocido se ignoran (ej: {}). El nombre tiene que ser Mantis_Comun_NNNN, Mantis_ContAgro_NNNN_EEEE o <Razón social>_NNNN__Bck_AAAAMMDD_HHMMSS.zip.",
                     ignorados.len(),
                     ejemplos.join(", ")
                 ));
             }
-            if lista.is_empty() {
+            if lista.is_empty() && paquetes.is_empty() {
                 bail!(
-                    "No hay backups de Mantis en {} (archivos sin extensión o .zip/.bck/.bak llamados Mantis_Comun_NNNN... o Mantis_ContAgro_NNNN_EEEE...).",
+                    "No hay backups de Mantis en {} (archivos sin extensión o .zip/.bck/.bak llamados Mantis_Comun_NNNN... o Mantis_ContAgro_NNNN_EEEE..., o backups completos <Razón social>_NNNN__Bck_AAAAMMDD_HHMMSS.zip).",
                     carpeta.display()
                 );
             }
-            let items: Vec<String> = lista
+
+            // Una sola lista: backups sueltos y backups completos, por cliente y del más nuevo al más viejo
+            enum Opcion {
+                Suelto(usize),
+                Paquete(usize),
+            }
+            let mut opciones: Vec<(&str, chrono::NaiveDateTime, Opcion)> = lista
                 .iter()
-                .map(|b| {
-                    format!(
-                        "Cliente {}  {:<11}  {}  {:>10}  {}",
-                        b.cliente,
-                        b.describir_tipo(),
-                        b.fecha.format("%d/%m/%Y %H:%M"),
-                        formatear_tamanio(b.tamanio),
-                        b.ruta.strip_prefix(&carpeta).unwrap_or(&b.ruta).display()
-                    )
+                .enumerate()
+                .map(|(i, b)| (b.cliente.as_str(), b.fecha, Opcion::Suelto(i)))
+                .chain(paquetes.iter().enumerate().map(|(i, p)| (p.cliente.as_str(), p.fecha, Opcion::Paquete(i))))
+                .collect();
+            opciones.sort_by(|a, b| a.0.cmp(b.0).then(b.1.cmp(&a.1)));
+            let items: Vec<String> = opciones
+                .iter()
+                .map(|(_, _, o)| match o {
+                    Opcion::Suelto(i) => {
+                        let b = &lista[*i];
+                        format!(
+                            "Cliente {}  {:<15}  {}  {:>10}  {}",
+                            b.cliente,
+                            b.describir_tipo(),
+                            b.fecha.format("%d/%m/%Y %H:%M"),
+                            formatear_tamanio(b.tamanio),
+                            b.describir_origen(Some(&carpeta))
+                        )
+                    }
+                    Opcion::Paquete(i) => {
+                        let p = &paquetes[*i];
+                        format!(
+                            "Cliente {}  {:<15}  {}  {:>10}  {}",
+                            p.cliente,
+                            "Backup completo",
+                            p.fecha.format("%d/%m/%Y %H:%M"),
+                            formatear_tamanio(p.tamanio),
+                            p.ruta.strip_prefix(&carpeta).unwrap_or(&p.ruta).display()
+                        )
+                    }
                 })
                 .collect();
             sin_preguntar(|| {
-                format!("Falta qué backup restaurar: --archivo RUTA. Opciones:\n    {}", lista.iter().map(|b| b.ruta.display().to_string()).collect::<Vec<_>>().join("\n    "))
+                let rutas = lista.iter().map(|b| b.ruta.display().to_string()).chain(paquetes.iter().map(|p| p.ruta.display().to_string()));
+                format!("Falta qué backup restaurar: --archivo RUTA. Opciones:\n    {}", rutas.collect::<Vec<_>>().join("\n    "))
             })?;
             println!();
             let i = FuzzySelect::with_theme(&tema)
-                .with_prompt("¿Qué backup restaurar? (escribí para filtrar, ej: 0047 o contagro)")
+                .with_prompt("¿Qué backup restaurar? (escribí para filtrar, ej: 0047, contagro o completo)")
                 .items(&items)
                 .default(0)
                 .interact()?;
-            lista[i].clone()
+            match opciones[i].2 {
+                Opcion::Suelto(j) => vec![lista[j].clone()],
+                Opcion::Paquete(j) => elegir_de_paquete(opt, &paquetes[j]).await?,
+            }
         }
     };
 
+    // Una base por vez, la Comun primero (las vistas de la ContAgro apuntan a la Comun)
+    let total = elegidos.len();
+    let mut restauradas = Vec::new();
+    for (n, backup) in elegidos.iter().enumerate() {
+        if total > 1 {
+            titulo(&format!("Base {} de {}: {}", n + 1, total, backup.nombre_base()));
+        }
+        if restaurar_local_una(opt, backup, script_comun, script_contagro).await? {
+            restauradas.push(backup.nombre_base());
+        }
+    }
+    if total > 1 && !restauradas.is_empty() {
+        println!();
+        ok(format!("Restauradas: {}", restauradas.join(", ")));
+    }
+    Ok(())
+}
+
+/// Abre un backup completo de Mantis y deja elegir qué bases restaurar (por defecto, todas).
+/// Con --si o sin terminal se restauran todas.
+async fn elegir_de_paquete(opt: &Opciones, p: &buscar::Paquete) -> Result<Vec<Backup>> {
+    titulo(&format!("Backup completo de {} (cliente {})", p.empresa, p.cliente));
+    info(format!("Archivo: {}", p.ruta.display()));
+    info("Leyendo qué bases trae (si está solo en línea, Dropbox lo descarga primero)...");
+    let p2 = p.clone();
+    let bases = tokio::task::spawn_blocking(move || buscar::contenido_paquete(&p2)).await??;
+    for b in &bases {
+        info(format!(
+            "{:<11} → {}  ({})",
+            b.describir_tipo(),
+            style(b.nombre_base()).bold(),
+            formatear_tamanio(b.tamanio)
+        ));
+    }
+    if bases.len() == 1 || opt.sin_confirmar || sin_terminal() {
+        return Ok(bases);
+    }
+    println!();
+    let items: Vec<String> = bases
+        .iter()
+        .map(|b| format!("{:<11} → {}", b.describir_tipo(), b.nombre_base()))
+        .collect();
+    let marcadas = MultiSelect::with_theme(&ColorfulTheme::default())
+        .with_prompt("¿Qué bases restaurar? (espacio marca/desmarca, Enter confirma)")
+        .items(&items)
+        .defaults(&vec![true; items.len()])
+        .interact()?;
+    if marcadas.is_empty() {
+        bail!("No elegiste ninguna base del backup completo.");
+    }
+    Ok(marcadas.into_iter().map(|i| bases[i].clone()).collect())
+}
+
+/// Restaura una base desde un backup local: resumen, confirmación, restore y actualización.
+/// Devuelve false si el usuario canceló.
+async fn restaurar_local_una(
+    opt: &Opciones,
+    backup: &Backup,
+    script_comun: &Option<actualizar::Script>,
+    script_contagro: &Option<actualizar::Script>,
+) -> Result<bool> {
+    use actualizar::TipoScript;
+    let tema = ColorfulTheme::default();
+    let backup = backup.clone();
     let base = backup.nombre_base();
     let tipo_script = match backup.tipo {
         TipoBase::Comun => TipoScript::Comun,
@@ -888,7 +990,7 @@ async fn modo_restaurar_local(
     // ── Resumen ───────────────────────────────────────────────────────────
     titulo("Resumen");
     let mut c = sql::conectar(&opt.servidor).await?;
-    info(format!("Archivo: {}", backup.ruta.display()));
+    info(format!("Archivo: {}", backup.describir_origen(None)));
     info(format!(
         "Backup del {}  ({})",
         backup.fecha.format("%d/%m/%Y %H:%M"),
@@ -963,9 +1065,9 @@ async fn modo_restaurar_local(
         info(format!("Y se recrean las vistas de la Comun en: {}", contagros_cliente.join(", ")));
     }
     println!();
-    if !opt.sin_confirmar && !confirmar("¿Continuar con la restauración?")? {
-        aviso("Operación cancelada por el usuario.");
-        return Ok(());
+    if !opt.sin_confirmar && !confirmar(&format!("¿Continuar con la restauración de {base}?"))? {
+        aviso(format!("Restauración de {base} cancelada por el usuario."));
+        return Ok(false);
     }
 
     // ── Restaurar ─────────────────────────────────────────────────────────
@@ -994,7 +1096,7 @@ async fn modo_restaurar_local(
         style("✔ LISTO").green().bold().reverse(),
         style(format!("{base} restaurada en {}", humano(inicio.elapsed().as_secs()))).green().bold()
     );
-    Ok(())
+    Ok(true)
 }
 
 /// "Mantis_ContAgro_0047_0002" → "Mantis_Comun_0047" (mismo criterio que Mantis: caracteres 16..20).
