@@ -24,6 +24,26 @@ use crate::winforms::svn::{self, Cliente, Estado as EstadoSvn};
 use crate::winforms::version::Version;
 use crate::{aviso, info, ok, titulo};
 
+/// Versión mayor del SDK de .NET con la que se compila MantisWeb.
+const DOTNET_MAYOR: u32 = 9;
+
+/// Versión del SDK de .NET 9 más alta instalada (`dotnet --list-sdks`).
+fn sdk_dotnet_9() -> Result<String> {
+    let o = Command::new("dotnet").arg("--list-sdks").output().context("No se pudo ejecutar dotnet (¿está en el PATH?)")?;
+    elegir_sdk(&String::from_utf8_lossy(&o.stdout), DOTNET_MAYOR)
+}
+
+fn elegir_sdk(listado: &str, mayor: u32) -> Result<String> {
+    let clave = |v: &str| -> Vec<u32> { v.split(|c: char| !c.is_ascii_digit()).filter_map(|p| p.parse().ok()).collect() };
+    listado
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .filter(|v| !v.contains('-') && clave(v).first() == Some(&mayor))
+        .max_by_key(|v| clave(v))
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow!("No hay un SDK de .NET {mayor} instalado (dotnet --list-sdks): instalalo para poder publicar MantisWeb"))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Etapa {
     Preparar,
@@ -162,6 +182,18 @@ impl Contexto {
     /// Carpeta de la solución web (contiene también MantisWeb.Client, Shared, etc.).
     fn raiz(&self) -> PathBuf {
         self.csproj().parent().and_then(Path::parent).unwrap_or(Path::new(".")).to_path_buf()
+    }
+
+    /// Carpeta desde la que se invoca `dotnet` para forzar el SDK 9, aunque haya uno más nuevo instalado.
+    /// El muxer elige el SDK según el `global.json` del directorio actual, y el repo no trae uno:
+    /// se escribe uno temporal con la versión exacta del SDK 9 más alto y se usa como cwd.
+    fn dir_dotnet(&self) -> Result<PathBuf> {
+        let sdk = sdk_dotnet_9()?;
+        let dir = std::env::temp_dir().join("MantisToolbox").join("sdk-dotnet-9");
+        fs::create_dir_all(&dir)?;
+        let json = format!("{{\n  \"sdk\": {{\n    \"version\": \"{sdk}\",\n    \"rollForward\": \"disable\"\n  }}\n}}\n");
+        fs::write(dir.join("global.json"), json).with_context(|| format!("No se pudo escribir el global.json en {}", dir.display()))?;
+        Ok(dir)
     }
 
     fn confirmar(&self, pregunta: &str, defecto: bool) -> Result<bool> {
@@ -321,7 +353,11 @@ impl Contexto {
         if !self.csproj().is_file() {
             problemas.push(format!("No existe {}", self.csproj().display()));
         }
-        for (exe, nombre) in [("dotnet", "dotnet"), ("node", "node"), ("npm.cmd", "npm")] {
+        match sdk_dotnet_9() {
+            Ok(v) => info(format!("dotnet SDK {v} (se fuerza la versión {DOTNET_MAYOR}.x)")),
+            Err(e) => problemas.push(e.to_string()),
+        }
+        for (exe, nombre) in [("node", "node"), ("npm.cmd", "npm")] {
             match Command::new(exe).arg("--version").output() {
                 Ok(o) if o.status.success() => info(format!("{nombre} {}", String::from_utf8_lossy(&o.stdout).trim())),
                 _ => problemas.push(format!("No se encontró {nombre} (¿está en el PATH?)")),
@@ -364,7 +400,7 @@ impl Contexto {
         if self.opciones.dry_run {
             return Ok(Estado::Simulada);
         }
-        let dir = self.csproj().parent().unwrap_or(Path::new(".")).to_path_buf();
+        let dir = self.dir_dotnet()?;
         self.correr("dotnet", &["restore".into(), self.cfg.proyecto.clone()], &dir, &self.log("restore"), "dotnet restore…")?;
         if !al_dia {
             self.correr("npm.cmd", &["ci".into()], &vue, &self.log("npm_ci"), "npm ci…")?;
@@ -417,7 +453,7 @@ impl Contexto {
             fs::remove_dir_all(&self.carpeta_trabajo).with_context(|| format!("No se pudo borrar {}", self.carpeta_trabajo.display()))?;
         }
         let log = self.log("publish");
-        let dir = self.csproj().parent().unwrap_or(Path::new(".")).to_path_buf();
+        let dir = self.dir_dotnet()?;
         let t = Instant::now();
         self.correr("dotnet", &args, &dir, &log, "dotnet publish (compila Vue, FormatMigrator y descarga Chromium)…")?;
         ok(format!("Publicado en {} ({})", self.carpeta_trabajo.display(), crate::humano(t.elapsed().as_secs())));
@@ -588,6 +624,13 @@ impl Contexto {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn elige_el_sdk_9_mas_alto_ignorando_el_10_y_los_preview() {
+        let l = "8.0.404 [C:\\d]\n9.0.301 [C:\\d]\n9.0.318 [C:\\d]\n9.0.400-preview.1 [C:\\d]\n10.0.405 [C:\\d]\n";
+        assert_eq!(elegir_sdk(l, 9).unwrap(), "9.0.318");
+        assert!(elegir_sdk("10.0.405 [C:\\d]\n", 9).is_err());
+    }
 
     fn cfg(dir: &Path) -> ConfigWeb {
         let mut c = ConfigWeb::default();
