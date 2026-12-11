@@ -133,19 +133,6 @@ fn leer_opciones() -> Result<Opciones> {
             "--config" => abrir_config = true,
             "--listar" => listar = true,
             "--scripts" => cfg.scripts = valor()?,
-            "--help" | "-h" | "/?" => {
-                println!("Uso: MantisToolbox [--cliente N] [--contagro N] [--si] [--sin-actualizar] [--scripts RUTA] [--servidor EQUIPO\\INSTANCIA[,PUERTO]] [--dropbox RUTA] [--destino RUTA]");
-                println!("     MantisToolbox --todas [--si] [--scripts RUTA] [--servidor ...]   actualiza todas las bases del servidor");
-                println!("     MantisToolbox --actualizar-cliente N [--si] [...]                actualiza todas las bases del cliente N");
-                println!("     MantisToolbox --base NOMBRE [--si] [...]                         actualiza una sola base");
-                println!("     MantisToolbox --restaurar-local [--carpeta-local RUTA] [--si]    restaura una base elegida de la carpeta local");
-                println!("     MantisToolbox --archivo RUTA [--si] [--sin-actualizar]           restaura ese archivo (Comun/ContAgro según el nombre)");
-                println!("     MantisToolbox --listar [--servidor ...]                         lista las bases del servidor y su versión (no modifica nada)");
-                println!("     MantisToolbox --config                                           abre la configuración");
-                println!("Sin terminal (scripts, MCP) no se pregunta nada: si falta un dato o la confirmación (--si), sale con código 2.");
-                println!("Configuración guardada en: {}", config::ruta_archivo().display());
-                std::process::exit(0);
-            }
             otro => bail!("Opción desconocida: {otro} (usá --help)"),
         }
     }
@@ -298,10 +285,51 @@ fn volver_al_menu() -> Result<bool> {
     Ok(eleccion == 0)
 }
 
+/// Ayuda de `--help`: tiene que alcanzar para que una IA o un script usen el programa sin conocerlo.
+const AYUDA: &str = r"Mantis Toolbox: restaura y actualiza bases SQL de clientes Mantis y arma las versiones Win y Web.
+
+Uso sin interacción (scripts, IA): redirigir la entrada (< NUL en cmd; en PowerShell: $null | .\MantisToolbox.exe ...).
+Así no pregunta nada: si falta un dato o la confirmación (--si), dice qué falta y sale con código 2.
+Sin parámetros abre un menú interactivo.
+
+PRIMERO MIRAR (no modifican nada):
+  MantisToolbox --listar                          bases del servidor SQL y su versión
+  MantisToolbox win --sugerir                     versión Win propuesta y estado detectado
+  MantisToolbox win --completo --dry-run          qué haría el armado Win
+  MantisToolbox web --completo --dry-run          qué haría el armado Web
+
+BASES (modifican el servidor SQL; hace falta --si):
+  --cliente N [--contagro N]                      restaura el último backup del cliente desde Dropbox (0 = sin ContAgro)
+  --archivo RUTA                                  restaura ese backup (Comun/ContAgro según el nombre)
+  --restaurar-local [--carpeta-local RUTA]        restaura una base elegida de la carpeta local
+  --todas                                         actualiza todas las bases del servidor
+  --actualizar-cliente N                          actualiza las bases del cliente N
+  --base NOMBRE                                   actualiza una sola base
+  Opciones: --si (-y)  --sin-actualizar  --scripts RUTA  --servidor EQUIPO\INSTANCIA[,PUERTO]
+            --dropbox RUTA  --destino RUTA
+
+VERSIONES (ver todas las opciones con `win --help` y `web --help`):
+  MantisToolbox win --sql --version 59.2055.1 --si     solo genera los acumulativos SQL (no compila ni usa SQL Server)
+  MantisToolbox win --completo --version 59.2055.1 --si
+  MantisToolbox web --completo --version 59.2055.1 --si
+  La versión es Comun.ContAgro.Revisión. Dropbox y SVN solo se tocan con --dropbox / --svn.
+
+CONFIGURACIÓN: MantisToolbox.toml junto al exe (--config, interactivo). Variables: MANTIS_SQL_SERVER,
+MANTIS_SCRIPTS, MANTIS_DROPBOX, MANTIS_BASES_CLIENTES, MANTIS_BACKUPS_LOCALES.
+
+CÓDIGOS DE SALIDA: 0 correcto · 1 error · 2 falta un dato o la confirmación (win/web: 3 = validación bloqueante).
+
+PARA UNA IA: mirar antes de modificar, y pedir confirmación al usuario antes de usar --si, --dropbox, --svn o --reemplazar.";
+
 #[tokio::main]
 async fn main() {
     // `winforms ...` es no interactivo (para scripts): no muestra banner ni espera una tecla.
     let args: Vec<String> = env::args().skip(1).collect();
+    // Antes que nada: la ayuda no depende de la configuración ni muestra banner o pausa
+    if matches!(args.first().map(String::as_str), Some("--help" | "-h" | "/?" | "help")) {
+        println!("{AYUDA}\nConfiguración en uso: {}", config::ruta_archivo().display());
+        return;
+    }
     if matches!(args.first().map(String::as_str), Some("winforms" | "win")) {
         std::process::exit(winforms::cli(&args[1..]));
     }
