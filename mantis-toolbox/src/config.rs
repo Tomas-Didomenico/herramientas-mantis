@@ -140,7 +140,7 @@ impl Default for ConfigWeb {
             destino: WEB_DESTINO_POR_DEFECTO.into(),
             anteriores: WEB_ANTERIORES_POR_DEFECTO.into(),
             conservar_anterior: true,
-            nivel_zip: 9,
+            nivel_zip: 6,
             svn: String::new(),
             databases: SCRIPTS_POR_DEFECTO.into(),
         }

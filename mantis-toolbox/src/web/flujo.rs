@@ -452,6 +452,12 @@ impl Contexto {
             }
             fs::remove_dir_all(&self.carpeta_trabajo).with_context(|| format!("No se pudo borrar {}", self.carpeta_trabajo.display()))?;
         }
+        // Vue antes del publish: MSBuild lista wwwroot al arrancar y, si el csproj recompila Vue a mitad de camino,
+        // cambian los nombres con hash y falla la compresión ("The asset ... can not be found").
+        let vue = self.csproj().parent().unwrap_or(Path::new(".")).join("VueClientApp");
+        if vue.join("package.json").is_file() {
+            self.correr("npm.cmd", &["run".into(), "build:copy".into()], &vue, &self.log("vue"), "npm run build:copy…")?;
+        }
         let log = self.log("publish");
         let dir = self.dir_dotnet()?;
         let t = Instant::now();
