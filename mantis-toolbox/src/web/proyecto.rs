@@ -4,8 +4,10 @@
 //! único lugar: `<Version>` de `MantisWeb.csproj`. El ZIP se llama `MantisWeb 59.2052.1.zip`.
 
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Cursor, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::sync_channel;
 
 use anyhow::{anyhow, bail, Context, Result};
 use indicatif::{ProgressBar, ProgressStyle};
@@ -13,7 +15,7 @@ use regex::bytes::Regex as RegexBytes;
 use regex::Regex;
 use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipWriter};
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::winforms::empaquetado::fecha_zip;
 use crate::winforms::version::Version;
@@ -102,22 +104,54 @@ pub fn crear_zip(carpeta: &Path, zip_destino: &Path, nivel: i64) -> Result<usize
     pb.set_style(ProgressStyle::with_template("    {bar:30.cyan/blue} {pos}/{len} archivos").unwrap());
     let mut zw = ZipWriter::new(BufWriter::new(File::create(zip_destino).with_context(|| format!("No se pudo crear {}", zip_destino.display()))?));
     let nivel = nivel.clamp(1, 9);
-    for (ruta, nombre, es_dir) in entradas {
-        let mut op = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).compression_level(Some(nivel));
-        if ya_comprimido(&nombre) {
-            op = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-        }
-        if let Some(f) = fs::metadata(&ruta).and_then(|m| m.modified()).ok().and_then(fecha_zip) {
-            op = op.last_modified_time(f);
-        }
-        if es_dir {
-            zw.add_directory(nombre, op)?;
+    let opciones = |ruta: &Path, nombre: &str| {
+        let op = if ya_comprimido(nombre) {
+            SimpleFileOptions::default().compression_method(CompressionMethod::Stored)
         } else {
-            zw.start_file(nombre, op)?;
-            io::copy(&mut File::open(&ruta)?, &mut zw)?;
+            SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).compression_level(Some(nivel))
+        };
+        match fs::metadata(ruta).and_then(|m| m.modified()).ok().and_then(fecha_zip) {
+            Some(f) => op.last_modified_time(f),
+            None => op,
+        }
+    };
+    let (dirs, mut pendientes): (Vec<_>, Vec<_>) = entradas.into_iter().partition(|e| e.2);
+    for (ruta, nombre, _) in dirs {
+        let op = opciones(&ruta, &nombre);
+        zw.add_directory(nombre, op)?;
+    }
+    // Los más grandes primero, para que no quede un núcleo solo al final
+    pendientes.sort_by_cached_key(|e| std::cmp::Reverse(fs::metadata(&e.0).map_or(0, |m| m.len())));
+
+    // Cada hilo comprime un archivo en un zip en memoria; el principal copia la entrada ya comprimida
+    let comprimir = |ruta: &Path, nombre: &str| -> Result<Vec<u8>> {
+        let mut uno = ZipWriter::new(Cursor::new(Vec::new()));
+        uno.start_file(nombre, opciones(ruta, nombre))?;
+        io::copy(&mut File::open(ruta).with_context(|| format!("No se pudo leer {}", ruta.display()))?, &mut uno)?;
+        Ok(uno.finish()?.into_inner())
+    };
+    let hilos = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let siguiente = AtomicUsize::new(0);
+    std::thread::scope(|s| -> Result<()> {
+        // Canal acotado: limita cuántos archivos comprimidos esperan en memoria
+        let (tx, rx) = sync_channel(hilos);
+        for _ in 0..hilos {
+            let (tx, pendientes, siguiente, comprimir) = (tx.clone(), &pendientes, &siguiente, &comprimir);
+            s.spawn(move || {
+                while let Some((ruta, nombre, _)) = pendientes.get(siguiente.fetch_add(1, Ordering::Relaxed)) {
+                    if tx.send(comprimir(ruta, nombre)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(tx);
+        for r in rx {
+            zw.raw_copy_file(ZipArchive::new(Cursor::new(r?))?.by_index_raw(0)?)?;
             pb.inc(1);
         }
-    }
+        Ok(())
+    })?;
     zw.finish()?.flush()?;
     pb.finish_and_clear();
     Ok(archivos)
