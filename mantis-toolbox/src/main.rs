@@ -1,6 +1,6 @@
 //! Mantis Toolbox (antes «Herramientas Mantis - Actualizador de bases»).
 //!
-//! 1. Pide el número de cliente.
+//! 1. Lista los clientes con backups en Dropbox y se marcan uno o varios (o --cliente 21,47).
 //! 2. Busca en Dropbox el último backup de Mantis_Comun_NNNN y de cada Mantis_ContAgro_NNNN_EEEE.
 //! 3. Pregunta qué ContAgro restaurar (Enter = 1).
 //! 4. Copia los backups a C:\Bases Clientes\NNNN, los descomprime y los restaura en el SQL local.
@@ -215,6 +215,23 @@ impl std::fmt::Display for FaltaDato {
 
 impl std::error::Error for FaltaDato {}
 
+/// El usuario apretó Escape en una lista: se vuelve al menú principal sin hacer nada.
+#[derive(Debug)]
+struct Volver;
+
+impl std::fmt::Display for Volver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Cancelado")
+    }
+}
+
+impl std::error::Error for Volver {}
+
+/// Resultado de una lista con Escape habilitado: None (Escape) corta y vuelve al menú.
+fn o_volver<T>(r: Option<T>) -> Result<T> {
+    r.ok_or_else(|| Volver.into())
+}
+
 /// Sin terminal (scripts, MCP) no se puede preguntar nada.
 fn sin_terminal() -> bool {
     !std::io::stdin().is_terminal()
@@ -299,9 +316,9 @@ PRIMERO MIRAR (no modifican nada):
   MantisToolbox web --completo --dry-run          qué haría el armado Web
 
 BASES (modifican el servidor SQL; hace falta --si):
-  --cliente N [--contagro N]                      restaura el último backup del cliente desde Dropbox (0 = sin ContAgro)
+  --cliente N[,N...] [--contagro N]               restaura el último backup de esos clientes desde Dropbox (0 = sin ContAgro)
   --archivo RUTA                                  restaura ese backup (Comun/ContAgro según el nombre)
-  --restaurar-local [--carpeta-local RUTA]        restaura una base elegida de la carpeta local
+  --restaurar-local [--carpeta-local RUTA]        restaura las bases que se marquen de la carpeta local
   --todas                                         actualiza todas las bases del servidor
   --actualizar-cliente N                          actualiza las bases del cliente N
   --base NOMBRE                                   actualiza una sola base
@@ -343,6 +360,15 @@ async fn main() {
         let mut desde_menu = false;
         let codigo = match ejecutar(&mut desde_menu).await {
             Ok(()) => 0,
+            // Escape en una lista: directo al menú principal, sin preguntar
+            Err(e) if e.is::<Volver>() => {
+                if !desde_menu {
+                    std::process::exit(0);
+                }
+                let _ = console::Term::stdout().clear_screen();
+                banner();
+                continue;
+            }
             Err(e) if e.is::<FaltaDato>() => {
                 println!();
                 println!("{} {e}", style("✖ FALTA:").red().bold());
@@ -418,13 +444,14 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
             0 => {
                 println!();
                 let carpeta_local = match &opt.backups_locales {
-                    Some(c) => format!("Una base desde la carpeta local ({})", c.display()),
-                    None => "Una base desde la carpeta local (sin configurar)".to_string(),
+                    Some(c) => format!("Bases desde la carpeta local ({})", c.display()),
+                    None => "Bases desde la carpeta local (sin configurar)".to_string(),
                 };
                 let sub = Select::with_theme(&tema)
                     .with_prompt("Restaurar")
                     .items(&[
-                        "Un cliente desde Dropbox (Comun + ContAgro, último backup)".to_string(),
+                        "Clientes desde Dropbox, elegidos de la lista (Comun + ContAgro, último backup)".to_string(),
+                        "Clientes desde Dropbox, ingresando el número (Comun + ContAgro, último backup)".to_string(),
                         carpeta_local,
                         "Volver".to_string(),
                     ])
@@ -433,6 +460,26 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
                 match sub {
                     0 => break opt,
                     1 => {
+                        let entrada = loop {
+                            let entrada: String = Input::with_theme(&tema)
+                                .with_prompt("Número de cliente (ej: 47 o 0047; varios separados por coma: 21,47)")
+                                .interact_text()?;
+                            let error = entrada
+                                .split(',')
+                                .filter(|s| !s.trim().is_empty())
+                                .find_map(|s| normalizar_cliente(s).err());
+                            match error {
+                                Some(e) => aviso(e.to_string()),
+                                None if entrada.trim().trim_matches(',').is_empty() => {
+                                    aviso("Ingresá al menos un número de cliente.")
+                                }
+                                None => break entrada,
+                            }
+                        };
+                        opt.cliente = Some(entrada);
+                        break opt;
+                    }
+                    2 => {
                         if opt.backups_locales.is_none() {
                             aviso("Primero configurá la \"Carpeta de bases locales\" en el menú Configuración.");
                             if Confirm::with_theme(&tema)
@@ -483,7 +530,7 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
             _ => std::process::exit(0),
         }
     };
-    // Solo "Restaurar un cliente desde Dropbox" usa Dropbox
+    // Solo "Clientes desde Dropbox" usa Dropbox
     let usa_dropbox = opt.actualizar.is_none() && !opt.restaurar_local && !opt.listar;
     // Actualizar sin scripts no tiene sentido; restaurar sí (se restaura sin actualizar)
     let solo_servidor = opt.actualizar.is_some();
@@ -559,28 +606,214 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
         return modo_restaurar_local(&opt, &script_comun, &script_contagro).await;
     }
 
-    // ── 2. Cliente ────────────────────────────────────────────────────────
-    titulo("Cliente");
-    let cliente = match &opt.cliente {
-        Some(c) => normalizar_cliente(c)?,
-        None => loop {
-            sin_preguntar(|| "Falta el número de cliente: --cliente N (ej: 47 o 0047).".into())?;
-            let entrada: String = Input::with_theme(&tema)
-                .with_prompt("Número de cliente (ej: 47 o 0047)")
-                .interact_text()?;
-            match normalizar_cliente(&entrada) {
-                Ok(c) => break c,
-                Err(e) => aviso(e.to_string()),
-            }
-        },
+    // ── 2. Clientes ───────────────────────────────────────────────────────
+    titulo("Clientes");
+    let (mut clientes, escaneo) = match &opt.cliente {
+        Some(c) => (
+            c.split(',')
+                .filter(|s| !s.trim().is_empty())
+                .map(normalizar_cliente)
+                .collect::<Result<Vec<_>>>()?,
+            None,
+        ),
+        None => {
+            sin_preguntar(|| "Falta el número de cliente: --cliente N (ej: 47, o varios: 21,47).".into())?;
+            let dropbox = opt.dropbox.clone();
+            let escaneo = tokio::task::spawn_blocking(move || buscar::escanear_dropbox(&dropbox)).await?;
+            let clientes = elegir_clientes_dropbox(&escaneo, &opt.dropbox)?;
+            (clientes, Some(escaneo))
+        }
     };
-    ok(format!("Cliente {}", style(&cliente).bold()));
+    clientes.sort();
+    clientes.dedup();
+    if clientes.is_empty() {
+        bail!("Falta el número de cliente: --cliente N (ej: 47, o varios: 21,47).");
+    }
+    ok(format!(
+        "{} {}",
+        if clientes.len() == 1 { "Cliente" } else { "Clientes" },
+        style(clientes.join(", ")).bold()
+    ));
 
-    // ── 3. Búsqueda de backups ────────────────────────────────────────────
-    titulo("Buscando backups en Dropbox");
-    let dropbox = opt.dropbox.clone();
-    let cli = cliente.clone();
-    let resultado = tokio::task::spawn_blocking(move || buscar::buscar_backups(&dropbox, &cli)).await??;
+    // ── 3. Qué restaurar de cada cliente ──────────────────────────────────
+    let mut planes = Vec::new();
+    for cliente in &clientes {
+        match planificar_cliente(&opt, cliente, escaneo.as_ref()).await {
+            Ok(Some(p)) => planes.push(p),
+            Ok(None) => {}
+            // Con un solo cliente el error corta; con varios se sigue con los demás
+            Err(e) if clientes.len() > 1 => aviso(format!("Cliente {cliente}: {e:#}")),
+            Err(e) => return Err(e),
+        }
+    }
+    if planes.is_empty() {
+        bail!("No hay nada para restaurar.");
+    }
+
+    // ── 4. Confirmación (una sola, para todos los clientes) ───────────────
+    titulo("Resumen");
+    let mut hay_reemplazos = false;
+    for p in &planes {
+        info(format!("Cliente {}  →  {}", style(&p.cliente).bold(), opt.destino.join(&p.cliente).display()));
+        for (b, base) in &p.trabajos {
+            let existe = sql::existe_base(&mut conexion, base).await?;
+            hay_reemplazos |= existe;
+            let estado = if existe {
+                style("SE REEMPLAZA (existe)").red().bold().to_string()
+            } else {
+                style("nueva").green().to_string()
+            };
+            info(format!(
+                "   {}  ←  {} del {}  [{}]",
+                style(base).bold(),
+                formatear_tamanio(b.tamanio),
+                b.fecha.format("%d/%m/%Y %H:%M"),
+                estado
+            ));
+        }
+    }
+    let hay_comun = planes.iter().any(|p| p.base_comun.is_some());
+    let hay_contagro = planes.iter().any(|p| p.base_contagro.is_some());
+    if let (Some(s), true) = (&script_comun, hay_comun) {
+        info(format!("Después se ejecuta ActualizacionComun.sql (v{}) sobre cada Comun", s.version));
+    }
+    if let (Some(s), true) = (&script_contagro, hay_contagro) {
+        info(format!("Después se ejecuta Actualizacion.sql (v{}) sobre cada ContAgro", s.version));
+    }
+    if hay_reemplazos {
+        aviso("Las bases marcadas se van a sobrescribir y se desconectará a quien las esté usando.");
+    }
+    println!();
+    if !opt.sin_confirmar && !confirmar("¿Continuar con la restauración?")? {
+        aviso("Operación cancelada por el usuario.");
+        return Ok(());
+    }
+    drop(conexion);
+
+    // ── 5. Restaurar y actualizar, cliente por cliente ────────────────────
+    let inicio = Instant::now();
+    let total = planes.len();
+    let mut listos = Vec::new();
+    let mut fallidos = Vec::new();
+    for (n, plan) in planes.into_iter().enumerate() {
+        if total > 1 {
+            println!();
+            println!(
+                "{}",
+                style(format!("════ Cliente {} ({} de {}) ════", plan.cliente, n + 1, total)).cyan().bold()
+            );
+        }
+        let cliente = plan.cliente.clone();
+        match restaurar_cliente(&opt, plan, &script_comun, &script_contagro).await {
+            Ok(resumen) => listos.push(resumen),
+            Err(e) if total > 1 => {
+                aviso(format!("Cliente {cliente}: {e:#}"));
+                fallidos.push(cliente);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+
+    // ── 6. Fin ────────────────────────────────────────────────────────────
+    println!();
+    if total > 1 {
+        for l in &listos {
+            ok(l);
+        }
+    }
+    if !fallidos.is_empty() {
+        bail!("Falló la restauración o la actualización de: cliente(s) {}", fallidos.join(", "));
+    }
+    println!(
+        "{} {}",
+        style("✔ LISTO").green().bold().reverse(),
+        style(if total == 1 {
+            format!("{} en {}", listos[0], humano(inicio.elapsed().as_secs()))
+        } else {
+            format!("{total} clientes restaurados en {}", humano(inicio.elapsed().as_secs()))
+        })
+        .green()
+        .bold()
+    );
+    info(format!("Backups guardados en {}", opt.destino.display()));
+    Ok(())
+}
+
+/// Lista los clientes que tienen backups en Dropbox y deja marcar varios con espacio.
+fn elegir_clientes_dropbox(e: &buscar::Escaneo, dropbox: &Path) -> Result<Vec<String>> {
+    // Nombre para mostrar: la razón social del backup completo o la carpeta del cliente en Dropbox
+    let carpeta = |ruta: &Path| {
+        ruta.strip_prefix(dropbox)
+            .ok()
+            .and_then(|r| r.parent())
+            .and_then(|r| r.components().next())
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let mut clientes: std::collections::BTreeMap<String, (String, chrono::NaiveDateTime)> = Default::default();
+    let todos = e
+        .backups
+        .iter()
+        .map(|b| (b.cliente.clone(), b.fecha, carpeta(&b.ruta)))
+        .chain(e.paquetes.iter().map(|p| (p.cliente.clone(), p.fecha, p.empresa.clone())));
+    for (cliente, fecha, nombre) in todos {
+        let actual = clientes.entry(cliente).or_insert_with(|| (nombre.clone(), fecha));
+        if fecha > actual.1 || actual.0.is_empty() {
+            *actual = (if nombre.is_empty() { actual.0.clone() } else { nombre }, fecha.max(actual.1));
+        }
+    }
+    if clientes.is_empty() {
+        bail!("No se encontró ningún backup de Mantis en {}.", dropbox.display());
+    }
+    let lista: Vec<(String, String, chrono::NaiveDateTime)> =
+        clientes.into_iter().map(|(c, (n, f))| (c, n, f)).collect();
+    let items: Vec<String> = lista
+        .iter()
+        .map(|(c, n, f)| {
+            let n: String = n.chars().take(40).collect();
+            format!("Cliente {c}  {n:<40}  último backup {}", f.format("%d/%m/%Y"))
+        })
+        .collect();
+    println!();
+    loop {
+        let marcadas = MultiSelect::with_theme(&ColorfulTheme::default())
+            .with_prompt("¿Qué clientes restaurar? (espacio marca/desmarca, Enter confirma, Esc vuelve al menú)")
+            .items(&items)
+            .max_length(20)
+            .interact_opt()?;
+        let marcadas = o_volver(marcadas)?;
+        if !marcadas.is_empty() {
+            return Ok(marcadas.into_iter().map(|i| lista[i].0.clone()).collect());
+        }
+        aviso("No marcaste ningún cliente: marcalos con la barra espaciadora y después Enter.");
+    }
+}
+
+/// Lo que se va a restaurar de un cliente desde Dropbox.
+struct PlanCliente {
+    cliente: String,
+    /// (backup, nombre de la base destino), la Comun primero
+    trabajos: Vec<(Backup, String)>,
+    base_comun: Option<String>,
+    base_contagro: Option<String>,
+}
+
+/// Busca los backups del cliente y pregunta qué ContAgro restaurar. None si no hay nada para restaurar.
+async fn planificar_cliente(
+    opt: &Opciones,
+    cliente: &str,
+    escaneo: Option<&buscar::Escaneo>,
+) -> Result<Option<PlanCliente>> {
+    let tema = ColorfulTheme::default();
+    titulo(&format!("Backups del cliente {cliente} en Dropbox"));
+    let resultado = match escaneo {
+        Some(e) => buscar::resumir_cliente(e, cliente),
+        None => {
+            let dropbox = opt.dropbox.clone();
+            let cli = cliente.to_string();
+            tokio::task::spawn_blocking(move || buscar::buscar_backups(&dropbox, &cli)).await??
+        }
+    };
     for a in &resultado.avisos {
         aviso(a);
     }
@@ -600,7 +833,7 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
         None => aviso(format!("No se encontró backup de Mantis_Comun_{cliente}.")),
     }
 
-    // ── 4. Elegir ContAgro ────────────────────────────────────────────────
+    // Elegir ContAgro
     let contagro: Option<Backup> = if resultado.contagros.is_empty() {
         aviso(format!("No se encontró ningún backup de ContAgro para el cliente {cliente}."));
         None
@@ -630,7 +863,7 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
                 )
             })?;
             let entrada: String = Input::with_theme(&tema)
-                .with_prompt("¿Qué ContAgro restaurar? (Enter = por defecto, 0 = ninguna)")
+                .with_prompt(format!("¿Qué ContAgro restaurar del cliente {cliente}? (Enter = por defecto, 0 = ninguna)"))
                 .default(por_defecto.to_string())
                 .interact_text()?;
             match entrada.trim().parse::<u16>() {
@@ -649,7 +882,6 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
         avisar_si_viejo(b);
     }
 
-    // Armar la lista de trabajos: (backup, nombre de base destino)
     let mut trabajos: Vec<(Backup, String)> = Vec::new();
     if let Some(b) = resultado.comun.clone() {
         trabajos.push((b, format!("Mantis_Comun_{cliente}")));
@@ -660,105 +892,61 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
         }
     }
     if trabajos.is_empty() {
-        bail!("No hay nada para restaurar.");
-    }
-
-    // ── 5. Confirmación ───────────────────────────────────────────────────
-    titulo("Resumen");
-    let carpeta_cliente = opt.destino.join(&cliente);
-    if trabajos.iter().any(|(b, _)| esta_en_dropbox(&opt, &b.ruta)) {
-        info(format!("Carpeta destino: {}", carpeta_cliente.display()));
-    }
-    let mut hay_reemplazos = false;
-    for (b, base) in &trabajos {
-        let existe = sql::existe_base(&mut conexion, base).await?;
-        hay_reemplazos |= existe;
-        let estado = if existe {
-            style("SE REEMPLAZA (existe)").red().bold().to_string()
-        } else {
-            style("nueva").green().to_string()
-        };
-        info(format!(
-            "{}  ←  {} del {}  [{}]",
-            style(base).bold(),
-            formatear_tamanio(b.tamanio),
-            b.fecha.format("%d/%m/%Y %H:%M"),
-            estado
-        ));
+        aviso(format!("Cliente {cliente}: no hay nada para restaurar."));
+        return Ok(None);
     }
     let base_comun = resultado.comun.is_some().then(|| format!("Mantis_Comun_{cliente}"));
     let base_contagro = trabajos
         .iter()
         .find(|(b, _)| matches!(b.tipo, TipoBase::ContAgro(_)))
         .map(|(_, base)| base.clone());
-    if let (Some(s), Some(_)) = (&script_comun, &base_comun) {
-        info(format!("Después se ejecuta ActualizacionComun.sql (v{}) sobre la Comun", s.version));
-    }
-    if let (Some(s), Some(_)) = (&script_contagro, &base_contagro) {
-        info(format!("Después se ejecuta Actualizacion.sql (v{}) sobre la ContAgro", s.version));
-    }
-    if hay_reemplazos {
-        aviso("Las bases marcadas se van a sobrescribir y se desconectará a quien las esté usando.");
-    }
-    println!();
-    if !opt.sin_confirmar && !confirmar("¿Continuar con la restauración?")? {
-        aviso("Operación cancelada por el usuario.");
-        return Ok(());
-    }
-    drop(conexion);
+    Ok(Some(PlanCliente {
+        cliente: cliente.to_string(),
+        trabajos,
+        base_comun,
+        base_contagro,
+    }))
+}
 
-    // ── 6/7. Copiar (solo si hace falta), extraer y restaurar ─────────────
-    let inicio = Instant::now();
+/// Copia (si hace falta), restaura y actualiza las bases de un cliente. Devuelve el resumen para mostrar.
+async fn restaurar_cliente(
+    opt: &Opciones,
+    plan: PlanCliente,
+    script_comun: &Option<actualizar::Script>,
+    script_contagro: &Option<actualizar::Script>,
+) -> Result<String> {
+    let cliente = plan.cliente;
+    let carpeta_cliente = opt.destino.join(&cliente);
     let mut carpeta_lista = false;
-    let total = trabajos.len();
+
+    let total = plan.trabajos.len();
     let mut restauradas = Vec::new();
-    for (i, (backup, base)) in trabajos.into_iter().enumerate() {
+    for (i, (backup, base)) in plan.trabajos.into_iter().enumerate() {
         titulo(&format!("[{}/{}] {}", i + 1, total, base));
-        restaurar_un_backup(&opt, &backup, &base, &carpeta_cliente, &mut carpeta_lista).await?;
+        restaurar_un_backup(opt, &backup, &base, &carpeta_cliente, &mut carpeta_lista).await?;
         restauradas.push(base);
     }
 
-    // ── 8. Actualización con los scripts de MantisNet.Databases ──────────
     // Recién restauradas: las vistas se recrean siempre.
     let errores_actualizacion = actualizar_bases(
         &opt.servidor,
-        base_comun.as_slice(),
-        base_contagro.as_slice(),
+        plan.base_comun.as_slice(),
+        plan.base_contagro.as_slice(),
         &[],
-        &script_comun,
-        &script_contagro,
+        script_comun,
+        script_contagro,
         true,
     )
     .await?;
-
-    // ── 9. Fin ────────────────────────────────────────────────────────────
-    println!();
     // Restaurada pero sin actualizar: es un error (código 1) para que scripts y el MCP lo detecten
     if !errores_actualizacion.is_empty() {
-        if carpeta_lista {
-            info(format!("Backups guardados en {}", carpeta_cliente.display()));
-        }
         bail!(
-            "Cliente {cliente}: {} restaurada(s), pero falló la actualización de: {}",
+            "{} restaurada(s), pero falló la actualización de: {}",
             restauradas.join(" + "),
             errores_actualizacion.join(", ")
         );
     }
-    println!(
-        "{} {}",
-        style("✔ LISTO").green().bold().reverse(),
-        style(format!(
-            "Cliente {cliente}: {} restaurada(s) en {}",
-            restauradas.join(" + "),
-            humano(inicio.elapsed().as_secs())
-        ))
-        .green()
-        .bold()
-    );
-    if carpeta_lista {
-        info(format!("Backups guardados en {}", carpeta_cliente.display()));
-    }
-    Ok(())
+    Ok(format!("Cliente {cliente}: {} restaurada(s)", restauradas.join(" + ")))
 }
 
 /// Crea la carpeta del cliente y le da permiso de lectura a la cuenta del servicio de SQL
@@ -895,7 +1083,7 @@ async fn restaurar_un_backup(opt: &Opciones, backup: &Backup, base: &str, carpet
     Ok(())
 }
 
-/// Restaurar → "Una base desde la carpeta local": se elige un backup de la carpeta configurada
+/// Restaurar → "Bases desde la carpeta local": se marcan uno o varios backups de la carpeta configurada
 /// (o el de --archivo) y por el nombre se sabe si es Comun o ContAgro, de qué cliente y qué ContAgro.
 async fn modo_restaurar_local(
     opt: &Opciones,
@@ -987,19 +1175,42 @@ async fn modo_restaurar_local(
                 format!("Falta qué backup restaurar: --archivo RUTA. Opciones:\n    {}", rutas.collect::<Vec<_>>().join("\n    "))
             })?;
             println!();
-            let i = FuzzySelect::with_theme(&tema)
-                .with_prompt("¿Qué backup restaurar? (escribí para filtrar, ej: 0047, contagro o completo)")
-                .items(&items)
-                .default(0)
-                .interact()?;
-            match opciones[i].2 {
-                Opcion::Suelto(j) => vec![lista[j].clone()],
-                Opcion::Paquete(j) => elegir_de_paquete(opt, &paquetes[j]).await?,
+            let marcadas = loop {
+                let m = MultiSelect::with_theme(&tema)
+                    .with_prompt("¿Qué backups restaurar? (espacio marca/desmarca, Enter confirma, Esc vuelve al menú)")
+                    .items(&items)
+                    .max_length(20)
+                    .interact_opt()?;
+                let m = o_volver(m)?;
+                if !m.is_empty() {
+                    break m;
+                }
+                aviso("No marcaste ningún backup: marcalos con la barra espaciadora y después Enter.");
+            };
+            let mut elegidos = Vec::new();
+            for i in marcadas {
+                match opciones[i].2 {
+                    Opcion::Suelto(j) => elegidos.push(lista[j].clone()),
+                    Opcion::Paquete(j) => elegidos.extend(elegir_de_paquete(opt, &paquetes[j]).await?),
+                }
             }
+            elegidos
         }
     };
 
-    // Una base por vez, la Comun primero (las vistas de la ContAgro apuntan a la Comun)
+    // Dos backups de la misma base: se restauraría una encima de la otra
+    let mut vistas = std::collections::HashSet::new();
+    for b in &elegidos {
+        if !vistas.insert(b.nombre_base()) {
+            bail!(
+                "Elegiste más de un backup de {}: marcá uno solo por base (si no, el segundo pisa al primero).",
+                b.nombre_base()
+            );
+        }
+    }
+    // Una base por vez, por cliente y la Comun primero (las vistas de la ContAgro apuntan a la Comun)
+    let mut elegidos = elegidos;
+    elegidos.sort_by(|a, b| a.cliente.cmp(&b.cliente).then(a.tipo.cmp(&b.tipo)));
     let total = elegidos.len();
     let mut restauradas = Vec::new();
     for (n, backup) in elegidos.iter().enumerate() {
@@ -1017,7 +1228,7 @@ async fn modo_restaurar_local(
     Ok(())
 }
 
-/// Abre un backup completo de Mantis y deja elegir qué bases restaurar (por defecto, todas).
+/// Abre un backup completo de Mantis y pregunta si restaurar todas sus bases (por defecto) o una sola.
 /// Con --si o sin terminal se restauran todas.
 async fn elegir_de_paquete(opt: &Opciones, p: &buscar::Paquete) -> Result<Vec<Backup>> {
     titulo(&format!("Backup completo de {} (cliente {})", p.empresa, p.cliente));
@@ -1037,19 +1248,18 @@ async fn elegir_de_paquete(opt: &Opciones, p: &buscar::Paquete) -> Result<Vec<Ba
         return Ok(bases);
     }
     println!();
-    let items: Vec<String> = bases
-        .iter()
-        .map(|b| format!("{:<11} → {}", b.describir_tipo(), b.nombre_base()))
+    // Primera opción: todas; después, cada base por separado
+    let todas = bases.iter().map(|b| b.describir_tipo()).collect::<Vec<_>>().join(" + ");
+    let items: Vec<String> = std::iter::once(format!("Todas las bases ({todas})"))
+        .chain(bases.iter().map(|b| format!("Solo {:<11} → {}", b.describir_tipo(), b.nombre_base())))
         .collect();
-    let marcadas = MultiSelect::with_theme(&ColorfulTheme::default())
-        .with_prompt("¿Qué bases restaurar? (espacio marca/desmarca, Enter confirma)")
+    let i = Select::with_theme(&ColorfulTheme::default())
+        .with_prompt("¿Qué restaurar del backup completo? (Esc vuelve al menú)")
         .items(&items)
-        .defaults(&vec![true; items.len()])
-        .interact()?;
-    if marcadas.is_empty() {
-        bail!("No elegiste ninguna base del backup completo.");
-    }
-    Ok(marcadas.into_iter().map(|i| bases[i].clone()).collect())
+        .default(0)
+        .interact_opt()?;
+    let i = o_volver(i)?;
+    Ok(if i == 0 { bases } else { vec![bases[i - 1].clone()] })
 }
 
 /// Restaura una base desde un backup local: resumen, confirmación, restore y actualización.
