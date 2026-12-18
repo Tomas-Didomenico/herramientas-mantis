@@ -301,9 +301,20 @@ pub struct ResultadoBusqueda {
 /// De los backups completos (paquetes) se abre solo el más nuevo: abrir un zip "solo en línea"
 /// hace que Dropbox lo descargue entero, y puede haber muchos viejos.
 pub fn buscar_backups(carpeta: &Path, cliente: &str) -> Result<ResultadoBusqueda> {
-    let Escaneo { mut backups, paquetes, .. } = escanear(carpeta, Some(cliente), "Dropbox");
+    let e = escanear(carpeta, Some(cliente), "Dropbox");
+    Ok(resumir_cliente(&e, cliente))
+}
+
+/// Todos los backups de Dropbox, de cualquier cliente (para elegir varios clientes de una lista).
+pub fn escanear_dropbox(carpeta: &Path) -> Escaneo {
+    escanear(carpeta, None, "Dropbox")
+}
+
+/// Último backup de la Comun y de cada ContAgro de `cliente` dentro de un escaneo ya hecho.
+pub fn resumir_cliente(e: &Escaneo, cliente: &str) -> ResultadoBusqueda {
+    let mut backups: Vec<Backup> = e.backups.iter().filter(|b| b.cliente == cliente).cloned().collect();
     let mut avisos = Vec::new();
-    if let Some(p) = paquetes.iter().max_by_key(|p| p.fecha) {
+    if let Some(p) = e.paquetes.iter().filter(|p| p.cliente == cliente).max_by_key(|p| p.fecha) {
         let spinner = ProgressBar::new_spinner();
         spinner.set_style(ProgressStyle::with_template("  {spinner:.cyan} {msg}").unwrap());
         spinner.enable_steady_tick(Duration::from_millis(80));
@@ -340,12 +351,12 @@ pub fn buscar_backups(carpeta: &Path, cliente: &str) -> Result<ResultadoBusqueda
             }
         }
     }
-    Ok(ResultadoBusqueda {
+    ResultadoBusqueda {
         comun,
         contagros,
         archivos_encontrados: encontrados,
         avisos,
-    })
+    }
 }
 
 /// Todo lo que hay en una carpeta local (cualquier cliente). Backups ordenados por cliente, tipo y
@@ -553,5 +564,15 @@ mod tests {
 
         // Un zip cualquiera con "__Bck_" pero de otro cliente no se mezcla
         assert_eq!(buscar_backups(carpeta.path(), "0047").unwrap().archivos_encontrados, 0);
+
+        // Varios clientes: un solo escaneo de Dropbox y el resumen de cada uno da lo mismo
+        std::fs::write(carpeta.path().join("Mantis_ContAgro_0047_0002.bak"), b"x").unwrap();
+        let todo = escanear_dropbox(carpeta.path());
+        let r21 = resumir_cliente(&todo, "0021");
+        assert_eq!(r21.comun.unwrap().ruta, reciente);
+        assert_eq!(r21.contagros[&1].ruta, paquete);
+        let r47 = resumir_cliente(&todo, "0047");
+        assert!(r47.comun.is_none());
+        assert_eq!(r47.contagros.keys().copied().collect::<Vec<_>>(), vec![2]);
     }
 }
