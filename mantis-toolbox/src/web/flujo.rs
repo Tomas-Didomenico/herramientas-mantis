@@ -4,6 +4,7 @@
 //! Dropbox y SVN solo se hacen con confirmación expresa (menú) o `--dropbox`/`--svn` + `--si` (consola).
 
 use std::fs::{self, File};
+use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -42,6 +43,12 @@ fn elegir_sdk(listado: &str, mayor: u32) -> Result<String> {
         .max_by_key(|v| clave(v))
         .map(str::to_owned)
         .ok_or_else(|| anyhow!("No hay un SDK de .NET {mayor} instalado (dotnet --list-sdks): instalalo para poder publicar MantisWeb"))
+}
+
+/// Archivo de Dropbox "solo en línea": leerlo lo descarga entero.
+fn solo_en_la_nube(ruta: &Path) -> bool {
+    // FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+    fs::metadata(ruta).is_ok_and(|m| m.file_attributes() & (0x1000 | 0x0040_0000) != 0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -216,6 +223,20 @@ impl Contexto {
 
     fn zip_anterior(&self) -> Option<PathBuf> {
         proyecto::listar_zips(Path::new(&self.cfg.dropbox)).ok()?.into_iter().rev().find(|z| z.0 < self.version).map(|z| z.1)
+    }
+
+    /// El anterior que se puede leer sin descargar nada: la copia local de respaldo o el de Dropbox si ya está bajado.
+    fn zip_para_comparar(&self) -> Option<PathBuf> {
+        let z = self.zip_anterior()?;
+        let local = Path::new(&self.cfg.anteriores).join(z.file_name()?);
+        if local.is_file() {
+            return Some(local);
+        }
+        if solo_en_la_nube(&z) {
+            info(format!("{} está solo en la nube: se omite la comparación para no descargarlo", z.display()));
+            return None;
+        }
+        Some(z)
     }
 
     fn version_del_csproj(&self) -> Option<Version> {
@@ -473,7 +494,7 @@ impl Contexto {
             info(format!("Se validaría {} (archivos requeridos, versión de MantisWeb.dll, prohibidos, comparación)", self.carpeta_trabajo.display()));
             return Ok(Estado::Simulada);
         }
-        let anterior = self.zip_anterior();
+        let anterior = self.zip_para_comparar();
         let inf = validacion::validar_paquete(&self.carpeta_trabajo, self.version, anterior.as_deref());
         for a in &inf.advertencias {
             aviso(a);
@@ -493,7 +514,7 @@ impl Contexto {
         if !self.carpeta_trabajo.is_dir() {
             bail!("No existe {}: publicá antes (etapa publicar)", self.carpeta_trabajo.display());
         }
-        let inf = validacion::validar_paquete(&self.carpeta_trabajo, self.version, self.zip_anterior().as_deref());
+        let inf = validacion::validar_paquete(&self.carpeta_trabajo, self.version, None);
         if !inf.ok() {
             return Err(anyhow!(ValidacionFallida(format!("No se genera el ZIP: validación con errores:\n    - {}", inf.errores.join("\n    - ")))));
         }
@@ -630,6 +651,16 @@ impl Contexto {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detecta_un_archivo_solo_en_la_nube() {
+        let t = tempfile::tempdir().unwrap();
+        let f = t.path().join("a.zip");
+        fs::write(&f, b"x").unwrap();
+        assert!(!solo_en_la_nube(&f));
+        assert!(Command::new("attrib").arg("+O").arg(&f).status().unwrap().success());
+        assert!(solo_en_la_nube(&f));
+    }
 
     #[test]
     fn elige_el_sdk_9_mas_alto_ignorando_el_10_y_los_preview() {

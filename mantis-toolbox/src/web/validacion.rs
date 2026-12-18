@@ -107,7 +107,7 @@ pub fn validar_paquete(carpeta: &Path, version: Version, zip_anterior: Option<&P
                 inf.advertencias.push(format!("Archivos nuevos respecto del ZIP anterior ({}): {}", nuevos.len(), resumir(&nuevos)));
             }
         }
-        None => inf.advertencias.push("No hay ZIP anterior para comparar el contenido".into()),
+        None => inf.advertencias.push("No se comparó el contenido con el ZIP anterior".into()),
     }
     inf
 }
