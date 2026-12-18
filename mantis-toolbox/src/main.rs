@@ -666,7 +666,9 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
     // ── 5. Confirmación ───────────────────────────────────────────────────
     titulo("Resumen");
     let carpeta_cliente = opt.destino.join(&cliente);
-    info(format!("Carpeta destino: {}", carpeta_cliente.display()));
+    if trabajos.iter().any(|(b, _)| esta_en_dropbox(&opt, &b.ruta)) {
+        info(format!("Carpeta destino: {}", carpeta_cliente.display()));
+    }
     let mut hay_reemplazos = false;
     for (b, base) in &trabajos {
         let existe = sql::existe_base(&mut conexion, base).await?;
@@ -705,16 +707,14 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
     }
     drop(conexion);
 
-    // ── 6. Preparar carpeta ───────────────────────────────────────────────
+    // ── 6/7. Copiar (solo si hace falta), extraer y restaurar ─────────────
     let inicio = Instant::now();
-    preparar_carpeta(&opt, &carpeta_cliente).await?;
-
-    // ── 7. Copiar, extraer y restaurar ────────────────────────────────────
+    let mut carpeta_lista = false;
     let total = trabajos.len();
     let mut restauradas = Vec::new();
     for (i, (backup, base)) in trabajos.into_iter().enumerate() {
         titulo(&format!("[{}/{}] {}", i + 1, total, base));
-        restaurar_un_backup(&opt, &backup, &base, &carpeta_cliente).await?;
+        restaurar_un_backup(&opt, &backup, &base, &carpeta_cliente, &mut carpeta_lista).await?;
         restauradas.push(base);
     }
 
@@ -735,7 +735,9 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
     println!();
     // Restaurada pero sin actualizar: es un error (código 1) para que scripts y el MCP lo detecten
     if !errores_actualizacion.is_empty() {
-        info(format!("Backups guardados en {}", carpeta_cliente.display()));
+        if carpeta_lista {
+            info(format!("Backups guardados en {}", carpeta_cliente.display()));
+        }
         bail!(
             "Cliente {cliente}: {} restaurada(s), pero falló la actualización de: {}",
             restauradas.join(" + "),
@@ -753,7 +755,9 @@ async fn ejecutar(desde_menu: &mut bool) -> Result<()> {
         .green()
         .bold()
     );
-    info(format!("Backups guardados en {}", carpeta_cliente.display()));
+    if carpeta_lista {
+        info(format!("Backups guardados en {}", carpeta_cliente.display()));
+    }
     Ok(())
 }
 
@@ -778,10 +782,44 @@ async fn preparar_carpeta(opt: &Opciones, carpeta_cliente: &Path) -> Result<()> 
     Ok(())
 }
 
-/// Copia el backup a la carpeta del cliente, lo descomprime si es zip, verifica qué base trae
-/// adentro y lo restaura en `base`.
-async fn restaurar_un_backup(opt: &Opciones, backup: &Backup, base: &str, carpeta_cliente: &Path) -> Result<()> {
-    let t0 = Instant::now();
+fn esta_en_dropbox(opt: &Opciones, ruta: &Path) -> bool {
+    let d = opt.dropbox.to_string_lossy().to_lowercase();
+    !d.is_empty() && ruta.to_string_lossy().to_lowercase().starts_with(&d)
+}
+
+/// Backup que no está en Dropbox: se usa donde está (descomprimiendo el zip al lado), sin copiarlo.
+/// `None` si hay que copiarlo: viene de Dropbox o el servicio de SQL no puede leerlo ahí.
+async fn usar_en_su_lugar(opt: &Opciones, backup: &Backup) -> Option<PathBuf> {
+    if esta_en_dropbox(opt, &backup.ruta) {
+        return None;
+    }
+    let resultado: Result<PathBuf> = async {
+        let archivo = if backup.es_zip() {
+            let (zip, entrada) = (backup.ruta.clone(), backup.en_zip.clone());
+            let (bck, extraido) = tokio::task::spawn_blocking(move || archivos::extraer_backup(&zip, entrada.as_deref())).await??;
+            ok(format!("{} {}", if extraido { "Extraído" } else { "Ya estaba extraído:" }, bck.display()));
+            bck
+        } else {
+            backup.ruta.clone()
+        };
+        let mut c = sql::conectar(&opt.servidor).await?;
+        sql::base_en_backup(&mut c, &archivo).await?;
+        Ok(archivo)
+    }
+    .await;
+    match resultado {
+        Ok(a) => {
+            ok(format!("Se restaura directamente desde {}", a.display()));
+            Some(a)
+        }
+        Err(e) => {
+            aviso(format!("No se puede usar el backup en su lugar ({e}); se copia a la carpeta del cliente."));
+            None
+        }
+    }
+}
+
+async fn copiar_y_extraer(backup: &Backup, carpeta_cliente: &Path) -> Result<PathBuf> {
     let origen = backup.ruta.clone();
     let destino = carpeta_cliente.to_path_buf();
     let (copiado, hubo_copia) =
@@ -792,7 +830,7 @@ async fn restaurar_un_backup(opt: &Opciones, backup: &Backup, base: &str, carpet
         ok(format!("Ya estaba copiado: {}", copiado.display()));
     }
 
-    let archivo_bck = if backup.es_zip() {
+    if backup.es_zip() {
         let zip = copiado.clone();
         let entrada = backup.en_zip.clone();
         let (bck, extraido) =
@@ -802,9 +840,25 @@ async fn restaurar_un_backup(opt: &Opciones, backup: &Backup, base: &str, carpet
         } else {
             ok(format!("Ya estaba extraído: {}", bck.display()));
         }
-        bck
+        Ok(bck)
     } else {
-        copiado
+        Ok(copiado)
+    }
+}
+
+/// Usa el backup donde está si es local; si no, lo copia a la carpeta del cliente y lo descomprime si es zip.
+/// Verifica qué base trae adentro y lo restaura en `base`.
+async fn restaurar_un_backup(opt: &Opciones, backup: &Backup, base: &str, carpeta_cliente: &Path, carpeta_lista: &mut bool) -> Result<()> {
+    let t0 = Instant::now();
+    let archivo_bck = match usar_en_su_lugar(opt, backup).await {
+        Some(a) => a,
+        None => {
+            if !*carpeta_lista {
+                preparar_carpeta(opt, carpeta_cliente).await?;
+                *carpeta_lista = true;
+            }
+            copiar_y_extraer(backup, carpeta_cliente).await?
+        }
     };
 
     // Control: la base que trae el backup por dentro debería coincidir con la del nombre del archivo
@@ -1101,9 +1155,8 @@ async fn restaurar_local_una(
     // ── Restaurar ─────────────────────────────────────────────────────────
     let inicio = Instant::now();
     let carpeta_cliente = opt.destino.join(&backup.cliente);
-    preparar_carpeta(opt, &carpeta_cliente).await?;
     titulo(&base);
-    restaurar_un_backup(opt, &backup, &base, &carpeta_cliente).await?;
+    restaurar_un_backup(opt, &backup, &base, &carpeta_cliente, &mut false).await?;
 
     // ── Actualizar (recién restaurada: las vistas se recrean siempre) ─────
     let errores = match tipo_script {
