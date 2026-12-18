@@ -1,6 +1,6 @@
 [package]
 name = "mantis-toolbox"
-version = "1.1.2"
+version = "1.2.0"
 edition = "2021"
 description = "Mantis Toolbox: restaura y actualiza bases de clientes Mantis y arma las versiones Win y Web."
 
