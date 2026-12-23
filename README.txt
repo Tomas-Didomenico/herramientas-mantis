@@ -86,6 +86,9 @@ Configuración (opción 5 del menú, o MantisToolbox.exe --config)
      - Servidor SQL                   (por defecto .\MANTIS2019 = instancia local de este equipo)
      - Autenticación: Windows (usuario actual) o SQL Server (usuario y contraseña)
    Tiene "Probar conexión" y "Restablecer valores por defecto".
+   "Vaciar la carpeta de backups copiados" muestra lo que hay en ella y, si confirmás (por defecto no), borra TODO,
+   también los ZIP, sin pasar por la Papelera. No toca las bases de SQL. Se niega si la carpeta contiene (o está
+   dentro de) Dropbox o el código fuente, o si contiene otra carpeta configurada (por ejemplo, la de bases locales).
 
    Se guarda en MantisToolbox.toml, al lado del .exe (sigue siendo portable: se copian los dos juntos).
    La contraseña se guarda cifrada con DPAPI de Windows: solo la puede leer el mismo usuario en el mismo

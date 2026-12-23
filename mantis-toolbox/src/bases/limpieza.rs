@@ -1,12 +1,14 @@
 //! Liberar espacio en la carpeta de backups copiados: borra los backups ya descomprimidos cuyo ZIP
 //! sigue al lado. Nunca borra un ZIP ni un backup que no se pueda volver a extraer.
+//! Aparte, `vaciar_carpeta` (Configuración) borra todo el contenido.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
+use dialoguer::{theme::ColorfulTheme, Confirm};
 use walkdir::WalkDir;
 use zip::ZipArchive;
 
@@ -105,9 +107,123 @@ pub fn modo_limpiar(carpeta: &Path, sin_confirmar: bool) -> Result<()> {
     Ok(())
 }
 
+/// Carpeta que no se puede perder al vaciar la de backups.
+pub struct Protegida {
+    pub ruta: PathBuf,
+    /// Tampoco se vacía una carpeta que esté adentro de esta (Dropbox, código fuente).
+    pub con_su_contenido: bool,
+}
+
+/// Falla si `carpeta` es la raíz de una unidad, contiene una carpeta protegida o está dentro de una.
+fn verificar_vaciable(carpeta: &Path, protegidas: &[Protegida]) -> Result<()> {
+    let real = fs::canonicalize(carpeta).with_context(|| format!("No se puede abrir la carpeta {}", carpeta.display()))?;
+    if real.parent().is_none() {
+        bail!("{} es la raíz de una unidad: no se vacía", carpeta.display());
+    }
+    for p in protegidas {
+        let Ok(protegida) = fs::canonicalize(&p.ruta) else { continue }; // no existe: no hay nada que cuidar
+        if protegida.starts_with(&real) {
+            bail!("{} es o contiene {}: no se vacía", carpeta.display(), p.ruta.display());
+        }
+        if p.con_su_contenido && real.starts_with(&protegida) {
+            bail!("{} está dentro de {}: no se vacía", carpeta.display(), p.ruta.display());
+        }
+    }
+    Ok(())
+}
+
+/// Lo que hay en el primer nivel de la carpeta, con su tamaño total.
+fn contenido(carpeta: &Path) -> Result<Vec<(PathBuf, u64)>> {
+    let mut v = Vec::new();
+    for e in fs::read_dir(carpeta).with_context(|| format!("No se pudo leer {}", carpeta.display()))? {
+        let ruta = e?.path();
+        let tamanio = WalkDir::new(&ruta).into_iter().flatten().filter(|e| e.file_type().is_file()).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();
+        v.push((ruta, tamanio));
+    }
+    v.sort();
+    Ok(v)
+}
+
+/// Borra lo listado. Devuelve cuántos no se pudieron borrar (en uso, sin permiso o enlaces a otra carpeta).
+fn borrar(lista: &[(PathBuf, u64)]) -> usize {
+    let mut fallidos = 0;
+    for (ruta, _) in lista {
+        let r = match fs::symlink_metadata(ruta) {
+            Ok(m) if m.is_dir() => fs::remove_dir_all(ruta),
+            Ok(_) => fs::remove_file(ruta),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = r {
+            fallidos += 1;
+            aviso(format!("No se pudo borrar {}: {e}", ruta.display()));
+        }
+    }
+    fallidos
+}
+
+/// Configuración → «Vaciar la carpeta de backups»: borra todo lo que hay adentro, también los ZIP.
+pub fn vaciar_carpeta(carpeta: &Path, protegidas: &[Protegida]) -> Result<()> {
+    titulo(&format!("Vaciar {}", carpeta.display()));
+    verificar_vaciable(carpeta, protegidas)?;
+    let lista = contenido(carpeta)?;
+    if lista.is_empty() {
+        ok("La carpeta ya está vacía.");
+        return Ok(());
+    }
+    for (ruta, tamanio) in &lista {
+        info(format!("{:>10}  {}", formatear_tamanio(*tamanio), ruta.file_name().unwrap_or_default().to_string_lossy()));
+    }
+    let total: u64 = lista.iter().map(|(_, t)| t).sum();
+    println!();
+    aviso(format!("Se borra TODO ({}), también los ZIP, y no va a la Papelera. Lo que no esté en Dropbox u otra copia se pierde.", formatear_tamanio(total)));
+    info("Las bases ya restauradas en SQL Server no se tocan.");
+    let seguro = Confirm::with_theme(&ColorfulTheme::default())
+        .with_prompt(format!("¿Vaciar {}?", carpeta.display()))
+        .default(false)
+        .interact()?;
+    if !seguro {
+        aviso("Cancelado: no se borró nada.");
+        return Ok(());
+    }
+    let fallidos = borrar(&lista);
+    if fallidos > 0 {
+        bail!("{fallidos} elemento(s) no se borraron del todo");
+    }
+    ok(format!("Carpeta vacía: se liberaron {}", formatear_tamanio(total)));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_vacia_una_carpeta_equivocada() {
+        let t = tempfile::tempdir().unwrap();
+        let (backups, dropbox) = (t.path().join("backups"), t.path().join("Dropbox"));
+        fs::create_dir_all(backups.join("0047")).unwrap();
+        fs::create_dir_all(dropbox.join("backups")).unwrap();
+        let p = |ruta: &Path, con_su_contenido| [Protegida { ruta: ruta.to_path_buf(), con_su_contenido }];
+        assert!(verificar_vaciable(&backups, &p(&dropbox, true)).is_ok());
+        assert!(verificar_vaciable(Path::new(r"C:\"), &[]).is_err()); // raíz
+        assert!(verificar_vaciable(t.path(), &p(&dropbox, false)).is_err()); // la contiene
+        assert!(verificar_vaciable(&t.path().join("DROPBOX"), &p(&dropbox, false)).is_err()); // es la misma
+        assert!(verificar_vaciable(&dropbox.join("backups"), &p(&dropbox, true)).is_err()); // está adentro
+        assert!(verificar_vaciable(&dropbox.join("backups"), &p(&dropbox, false)).is_ok());
+        assert!(verificar_vaciable(&t.path().join("no existe"), &[]).is_err());
+    }
+
+    #[test]
+    fn vaciar_borra_el_contenido_y_deja_la_carpeta() {
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir_all(t.path().join("0047/sub")).unwrap();
+        fs::write(t.path().join("0047/sub/a.bck"), b"12345").unwrap();
+        fs::write(t.path().join("b.zip"), b"123").unwrap();
+        let lista = contenido(t.path()).unwrap();
+        assert_eq!(lista.iter().map(|(_, n)| *n).collect::<Vec<_>>(), vec![5, 3]);
+        assert_eq!(borrar(&lista), 0);
+        assert!(t.path().is_dir() && contenido(t.path()).unwrap().is_empty());
+    }
     use std::io::Write;
 
     fn crear_zip(ruta: &Path, entradas: &[(&str, &[u8])]) {

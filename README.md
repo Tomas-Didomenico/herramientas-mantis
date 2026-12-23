@@ -14,6 +14,7 @@ Herramienta en Rust (`mantis-toolbox/`) para:
   - Si se restauran varias y una falla, sigue con las demás y al final informa cuáles fallaron (código de salida 1).
   - Antes de copiar o descomprimir controla que haya espacio en el disco.
   - **Liberar espacio** (o `--limpiar`): borra de la carpeta de backups los que ya están descomprimidos y cuyo ZIP sigue al lado, después de comprobar que el ZIP trae el mismo contenido. Los ZIP nunca se borran.
+  - **Vaciar la carpeta de backups** (en Configuración): borra todo su contenido, también los ZIP, previa confirmación. No permite vaciar una carpeta que contenga (o esté dentro de) Dropbox o el código fuente, ni una que contenga otra carpeta configurada.
 - **Actualizar bases** con el último script acumulado de `MantisNet.Databases`: todas las bases del servidor, todas las de un cliente o una sola. Saltea las que ya están al día y recrea las vistas de la Comun en las ContAgro. Si el script termina pero la base no llega a la versión esperada, lo informa como error.
 - **Configuración** (`MantisToolbox.toml` junto al exe): rutas, servidor SQL y autenticación Windows o SQL (contraseña cifrada con DPAPI).
 
