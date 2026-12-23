@@ -129,7 +129,7 @@ pub fn validar_paquete(carpeta: &Path, version: Version, databases: &Path, zip_a
         if !inesperados.is_empty() {
             inf.advertencias.push(format!("Archivos modificados que no son binarios ni SQL de la versión: {inesperados:?}"));
         }
-        if c.modificados.is_empty() {
+        if c.modificados.is_empty() && c.nuevos.is_empty() && c.eliminados.is_empty() {
             inf.errores.push("El paquete es idéntico al ZIP anterior: no se incorporó ningún cambio".into());
         }
         inf.comparacion = Some(c);
