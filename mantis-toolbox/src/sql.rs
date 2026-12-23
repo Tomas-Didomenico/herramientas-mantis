@@ -139,6 +139,16 @@ pub async fn existe_base(c: &mut Sql, base: &str) -> Result<bool> {
     Ok(fila.and_then(|f| f.try_get::<i32, _>(0).ok().flatten()) == Some(1))
 }
 
+/// `false` también si la base no existe. Una restauración interrumpida la deja en RESTORING.
+async fn esta_online(c: &mut Sql, base: &str) -> Result<bool> {
+    let fila = c
+        .query("SELECT CAST(state AS int) FROM sys.databases WHERE name = @P1", &[&base])
+        .await?
+        .into_row()
+        .await?;
+    Ok(fila.and_then(|f| f.get::<i32, _>(0)) == Some(0))
+}
+
 pub async fn version_servidor(c: &mut Sql) -> Result<String> {
     let fila = c
         .simple_query("SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128)) + ' ' + CAST(SERVERPROPERTY('Edition') AS nvarchar(128))")
@@ -301,8 +311,10 @@ pub async fn restaurar(servidor: &Conexion, backup: &Path, base: &str) -> Result
         moves.push(format!("MOVE {} TO {}", texto(&a.logico), texto(&destino)));
     }
 
-    // Echar a los usuarios conectados para poder reemplazar la base
-    if existia {
+    // Echar a los usuarios conectados para poder reemplazar la base. Si no está online (por ejemplo,
+    // RESTORING por una restauración cortada) no hay conexiones y SQL Server rechaza el ALTER.
+    let desconectar = esta_online(&mut c, base).await?;
+    if desconectar {
         c.simple_query(format!(
             "ALTER DATABASE {} SET SINGLE_USER WITH ROLLBACK IMMEDIATE",
             ident(base)
@@ -381,7 +393,7 @@ pub async fn restaurar(servidor: &Conexion, backup: &Path, base: &str) -> Result
     if let Err(e) = resultado {
         pb.abandon_with_message("Error");
         // Intentar dejar la base accesible si quedó en modo usuario único
-        if existia {
+        if desconectar {
             if let Ok(s) = c
                 .simple_query(format!("IF DB_ID({0}) IS NOT NULL ALTER DATABASE {1} SET MULTI_USER", texto(base), ident(base)))
                 .await
@@ -427,4 +439,62 @@ pub fn explicar_error(e: tiberius::error::Error) -> anyhow::Error {
         };
     }
     anyhow!(e)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escapa_textos_e_identificadores() {
+        assert_eq!(texto("O'Higgins"), "N'O''Higgins'");
+        assert_eq!(ident("a]b"), "[a]]b]");
+    }
+
+    async fn correr(c: &mut Sql, sql: String) -> Result<()> {
+        c.simple_query(sql).await.map_err(explicar_error)?.into_results().await.map_err(explicar_error)?;
+        Ok(())
+    }
+
+    /// Crea y borra una base propia. Correr con: cargo test -- --ignored
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "necesita un SQL Server local (MANTIS_SQL_SERVER o .\\MANTIS2019) con permiso para crear bases"]
+    async fn restaura_sobre_una_base_nueva_online_o_a_medio_restaurar() {
+        let cx = Conexion {
+            servidor: std::env::var("MANTIS_SQL_SERVER").unwrap_or_else(|_| r".\MANTIS2019".into()),
+            auth: Autenticacion::Windows,
+        };
+        let base = format!("ToolboxTest_{}", std::process::id());
+        let t = tempfile::tempdir().unwrap();
+        let bck = t.path().join("prueba.bck");
+        let mut c = conectar(&cx).await.unwrap();
+        // El servicio de SQL escribe y lee el backup con su propia cuenta
+        let cuenta = cuenta_servicio(&mut c).await.unwrap().unwrap();
+        let permiso = std::process::Command::new("icacls").arg(t.path()).arg("/grant").arg(format!("{cuenta}:(OI)(CI)M")).output().unwrap();
+        assert!(permiso.status.success());
+
+        let r: Result<()> = async {
+            let (b, disco) = (ident(&base), texto(&bck.to_string_lossy()));
+            correr(&mut c, format!("CREATE DATABASE {b}")).await?;
+            correr(&mut c, format!("BACKUP DATABASE {b} TO DISK = {disco}")).await?;
+            restaurar(&cx, &bck, &base).await.context("sobre la base online")?;
+            anyhow::ensure!(esta_online(&mut c, &base).await?);
+
+            correr(&mut c, format!("RESTORE DATABASE {b} FROM DISK = {disco} WITH REPLACE, NORECOVERY")).await?;
+            anyhow::ensure!(existe_base(&mut c, &base).await? && !esta_online(&mut c, &base).await?);
+            anyhow::ensure!(
+                correr(&mut c, format!("ALTER DATABASE {b} SET SINGLE_USER WITH ROLLBACK IMMEDIATE")).await.is_err(),
+                "en RESTORING el ALTER tiene que fallar: si no, el control de esta_online sobra"
+            );
+            restaurar(&cx, &bck, &base).await.context("sobre la base en RESTORING")?;
+            anyhow::ensure!(esta_online(&mut c, &base).await?);
+
+            correr(&mut c, format!("DROP DATABASE {b}")).await?;
+            restaurar(&cx, &bck, &base).await.context("como base nueva")
+        }
+        .await;
+        let borrada = correr(&mut c, format!("IF DB_ID({}) IS NOT NULL DROP DATABASE {}", texto(&base), ident(&base))).await;
+        r.unwrap();
+        borrada.unwrap();
+    }
 }

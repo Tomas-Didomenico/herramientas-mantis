@@ -14,28 +14,17 @@ use dialoguer::{theme::ColorfulTheme, Confirm};
 
 use crate::actualizar::TipoScript;
 use crate::config::ConfigWinforms;
+use crate::versiones::{
+    cerrar_zip, commitear, commitear_con_tortoise, correr_etapas, escribir_con_respaldo, fallo_hasta, mostrar_resumen, publicar_zip, restaurar_original, Estado,
+    Opciones, Publicacion, Resultados, ValidacionFallida, SALIDA_OK, SALIDA_USO,
+};
 use crate::winforms::acumulativo as acum;
 use crate::winforms::compilacion::{self, BINARIOS};
 use crate::winforms::empaquetado;
 use crate::winforms::svn::{self, Cliente, Estado as EstadoSvn};
 use crate::winforms::validacion::{self, SQL_COMUN_DLL, SQL_CONTAGRO_DLL};
 use crate::winforms::version::{self, file_version_de_pe, Version};
-use crate::{aviso, info, ok, titulo};
-
-pub const SALIDA_OK: i32 = 0;
-pub const SALIDA_FALLA: i32 = 1;
-pub const SALIDA_USO: i32 = 2; // argumentos inválidos, dependencias faltantes o falta de confirmación
-pub const SALIDA_VALIDACION: i32 = 3;
-
-/// Error de validación bloqueante (código de salida 3).
-#[derive(Debug)]
-pub struct ValidacionFallida(pub String);
-impl std::fmt::Display for ValidacionFallida {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-impl std::error::Error for ValidacionFallida {}
+use crate::consola::{aviso, info, ok, titulo};
 
 /// Etapas, en el orden en que se ejecutan siempre (sin importar cómo se seleccionaron).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -207,26 +196,6 @@ pub fn sugerir(cfg: &ConfigWinforms) -> Result<Sugerencia> {
 
 // ── Contexto ────────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Opciones {
-    pub dry_run: bool,
-    pub interactivo: bool,
-    /// Responde "sí" a las confirmaciones normales (no autoriza a pisar archivos existentes).
-    pub si: bool,
-    /// Autoriza a reemplazar carpeta de trabajo, acumulados inválidos o ZIP final existentes.
-    pub reemplazar: bool,
-    /// Consola: se pidió expresamente subir a Dropbox / hacer commit SVN (en el menú se pregunta).
-    pub publicar_ok: bool,
-    pub svn_ok: bool,
-}
-
-#[derive(Debug)]
-pub enum Estado {
-    Hecha,
-    Omitida(String),
-    Simulada,
-}
-
 pub struct Contexto {
     pub cfg: ConfigWinforms,
     pub version: Version,
@@ -240,7 +209,7 @@ pub struct Contexto {
     simuladas: Vec<Etapa>,
     /// Etapas de esta corrida (ya con las dependencias incorporadas).
     plan: Vec<Etapa>,
-    pub resultados: Vec<(Etapa, String, Duration)>,
+    pub resultados: Resultados<Etapa>,
     pub generados: Vec<String>,
     /// Mensaje del commit SVN (consola); en el menú se pregunta.
     pub mensaje_svn: Option<String>,
@@ -271,20 +240,6 @@ impl Contexto {
     }
     fn numero(&self, t: TipoScript) -> u32 {
         if t == TipoScript::Comun { self.version.minor } else { self.version.build }
-    }
-
-    /// Confirmación: en dry-run no se pregunta; en consola solo con `--si`.
-    fn confirmar(&self, pregunta: &str, defecto: bool) -> Result<bool> {
-        if self.opciones.dry_run {
-            return Ok(true);
-        }
-        if self.opciones.si && !self.opciones.interactivo {
-            return Ok(true);
-        }
-        if self.opciones.interactivo {
-            return Ok(Confirm::with_theme(&ColorfulTheme::default()).with_prompt(pregunta).default(defecto).interact()?);
-        }
-        bail!("{pregunta} — requiere confirmación (usá --si)")
     }
 
     // ── ¿La etapa ya está hecha y es válida en disco? ──
@@ -383,7 +338,7 @@ impl Contexto {
         info(format!("Etapas: {}", orden.iter().map(|e| e.clave()).collect::<Vec<_>>().join(" → ")));
 
         if !self.opciones.dry_run {
-            match self.confirmar(&format!("¿Armar la versión {} con estas etapas?", self.version), true) {
+            match self.opciones.confirmar(&format!("¿Armar la versión {} con estas etapas?", self.version), true) {
                 Ok(true) => {}
                 Ok(false) => {
                     aviso("Cancelado.");
@@ -396,33 +351,18 @@ impl Contexto {
             }
         }
 
-        let mut codigo = SALIDA_OK;
-        for e in orden {
-            titulo(e.nombre());
-            let t = Instant::now();
-            match self.ejecutar_etapa(e) {
-                Ok(estado) => {
-                    let txt = match estado {
-                        Estado::Hecha => "hecha".to_owned(),
-                        Estado::Simulada => {
-                            self.simuladas.push(e);
-                            "simulada".to_owned()
-                        }
-                        Estado::Omitida(m) => format!("omitida ({m})"),
-                    };
-                    self.resultados.push((e, txt, t.elapsed()));
-                }
-                Err(err) => {
-                    println!("  {} {}", style("✖").red().bold(), style(format!("{err:#}")).red());
-                    codigo = if err.downcast_ref::<ValidacionFallida>().is_some() { SALIDA_VALIDACION } else { SALIDA_FALLA };
-                    self.resultados.push((e, "FALLÓ".into(), t.elapsed()));
-                    break;
-                }
+        let (resultados, codigo) = correr_etapas(orden, Etapa::nombre, |e| {
+            let estado = self.ejecutar_etapa(e)?;
+            if matches!(estado, Estado::Simulada) {
+                self.simuladas.push(e);
             }
-        }
-        let fallo_antes_del_zip = self.resultados.last().map_or(false, |(e, r, _)| r == "FALLÓ" && *e <= Etapa::Zip);
-        if fallo_antes_del_zip {
-            self.restaurar_assembly();
+            Ok(estado)
+        });
+        self.resultados = resultados;
+        if fallo_hasta(&self.resultados, Etapa::Zip) {
+            if let Some(original) = self.assembly_original.take() {
+                restaurar_original(&self.assembly_path(), original);
+            }
         }
         if codigo != SALIDA_OK {
             aviso("Se detuvieron las etapas siguientes.");
@@ -432,27 +372,10 @@ impl Contexto {
     }
 
     fn resumen(&self, total: Duration, codigo: i32) {
-        titulo("Resumen");
-        for (e, r, d) in &self.resultados {
-            let marca = if r == "FALLÓ" { style("✖").red().bold() } else { style("✔").green().bold() };
-            println!("  {marca} {:<52} {r} ({}s)", e.nombre(), d.as_secs());
-        }
-        for g in &self.generados {
-            info(g);
-        }
-        info(format!("Tiempo total: {}", crate::humano(total.as_secs())));
+        mostrar_resumen(&self.resultados, Etapa::nombre, &self.generados, total);
         let commiteado = self.resultados.iter().any(|(e, r, _)| *e == Etapa::Svn && r == "hecha");
         if codigo == SALIDA_OK && !self.opciones.dry_run && self.assembly_original.is_some() && !commiteado {
             info("AssemblyInfo.cs quedó modificado (no se hizo commit): revisalo y commitealo cuando corresponda.");
-        }
-    }
-
-    fn restaurar_assembly(&mut self) {
-        if let Some(orig) = self.assembly_original.take() {
-            match fs::write(self.assembly_path(), orig) {
-                Ok(()) => info("AssemblyInfo.cs restaurado a su contenido original."),
-                Err(e) => aviso(format!("No se pudo restaurar AssemblyInfo.cs: {e}")),
-            }
         }
     }
 
@@ -483,9 +406,9 @@ impl Contexto {
         if existe {
             // Una carpeta de una corrida anterior puede traer archivos viejos: en el menú se pregunta (por defecto, volver a extraer)
             let volver = if self.opciones.interactivo {
-                self.confirmar(&format!("{} ya existe (de una corrida anterior). ¿Borrarla y volver a extraer desde el ZIP base?", self.carpeta_trabajo.display()), true)?
+                self.opciones.confirmar(&format!("{} ya existe (de una corrida anterior). ¿Borrarla y volver a extraer desde el ZIP base?", self.carpeta_trabajo.display()), true)?
             } else if self.opciones.reemplazar {
-                self.confirmar(&format!("¿Borrar y volver a extraer {}?", self.carpeta_trabajo.display()), false)?
+                self.opciones.confirmar(&format!("¿Borrar y volver a extraer {}?", self.carpeta_trabajo.display()), false)?
             } else {
                 false
             };
@@ -520,18 +443,11 @@ impl Contexto {
         if self.opciones.dry_run {
             return Ok(Estado::Simulada);
         }
-        if !self.confirmar("¿Modificar AssemblyInfo.cs?", true)? {
+        if !self.opciones.confirmar("¿Modificar AssemblyInfo.cs?", true)? {
             bail!("Cancelado por el usuario: AssemblyInfo.cs no se modificó");
         }
-        // Copia de seguridad: en memoria (para restaurar si algo falla) y en disco (por si se cierra el programa)
-        let respaldo = std::env::temp_dir().join("MantisToolbox");
-        fs::create_dir_all(&respaldo)?;
-        let copia = respaldo.join(format!("AssemblyInfo.cs.{}.bak", Local::now().format("%Y%m%d_%H%M%S")));
-        fs::write(&copia, &original).with_context(|| format!("No se pudo guardar el respaldo {}", copia.display()))?;
-        info(format!("Respaldo: {}", copia.display()));
-        fs::write(&ruta, &nuevo).with_context(|| format!("No se pudo escribir {}", ruta.display()))?;
+        escribir_con_respaldo(&ruta, &original, &nuevo)?;
         self.assembly_original = Some(original);
-        ok("AssemblyInfo.cs actualizado");
         Ok(Estado::Hecha)
     }
 
@@ -588,10 +504,10 @@ impl Contexto {
             info(format!("Se escribiría {}", destino.display()));
             return Ok(Estado::Simulada);
         }
-        if !self.confirmar(&format!("¿Guardar {}?", destino.display()), true)? {
+        if !self.opciones.confirmar(&format!("¿Guardar {}?", destino.display()), true)? {
             bail!("Cancelado por el usuario: no se guardó el acumulado {nombre}");
         }
-        if existente.is_some() && !self.confirmar("El archivo existente se va a reemplazar. ¿Confirmás?", false)? {
+        if existente.is_some() && !self.opciones.confirmar("El archivo existente se va a reemplazar. ¿Confirmás?", false)? {
             bail!("Cancelado por el usuario: se conserva el acumulado existente");
         }
         acum::escribir(&destino, &bytes)?;
@@ -620,9 +536,9 @@ impl Contexto {
         let r = compilacion::compilar(&self.cfg, &log)?;
         info(format!("Log: {}", log.display()));
         if !r.exito {
-            bail!("La compilación falló (código {:?}, proyectos {:?}) tras {}. Revisá el log.", r.codigo, r.proyectos, crate::humano(r.duracion.as_secs()));
+            bail!("La compilación falló (código {:?}, proyectos {:?}) tras {}. Revisá el log.", r.codigo, r.proyectos, crate::consola::humano(r.duracion.as_secs()));
         }
-        ok(format!("Compilación correcta en {} ({} proyectos)", crate::humano(r.duracion.as_secs()), r.proyectos.map_or(0, |p| p.0)));
+        ok(format!("Compilación correcta en {} ({} proyectos)", crate::consola::humano(r.duracion.as_secs()), r.proyectos.map_or(0, |p| p.0)));
         let problemas = compilacion::verificar_binarios(self.build(), self.solucion(), inicio);
         if !problemas.is_empty() {
             bail!("La compilación terminó pero los binarios no son los esperados:\n  - {}", problemas.join("\n  - "));
@@ -738,42 +654,18 @@ impl Contexto {
         if !inf.ok() {
             return Err(anyhow!(ValidacionFallida(format!("No se genera el ZIP: validación con errores:\n    - {}", inf.errores.join("\n    - ")))));
         }
-        let mut reemplazar = false;
-        if self.zip_final.exists() {
-            // En el menú se pregunta; en consola hace falta --reemplazar
-            let permitido = self.opciones.interactivo || self.opciones.reemplazar;
-            if !permitido || !self.confirmar(&format!("{} ya existe. ¿Reemplazarlo?", self.zip_final.display()), false)? {
-                bail!("{} ya existe: no se sobrescribe sin autorización", self.zip_final.display());
-            }
-            reemplazar = true;
-        }
+        let reemplazar = self.opciones.reemplazo_autorizado(&self.zip_final)?;
         let tmp_dir = std::env::temp_dir().join("MantisToolbox");
         fs::create_dir_all(&tmp_dir)?;
         let tmp = tmp_dir.join(format!("{}.tmp", self.version.nombre_zip()));
         let _ = fs::remove_file(&tmp);
         let inicio = Instant::now();
-        empaquetado::crear_zip(&self.carpeta_trabajo, &tmp)?;
-        let n = empaquetado::probar_zip(&tmp).inspect_err(|_| {
-            let _ = fs::remove_file(&tmp);
-        })?;
-        let hash = empaquetado::sha256_archivo(&tmp)?;
-        let tam = fs::metadata(&tmp)?.len();
-        empaquetado::mover_zip(&tmp, &self.zip_final, reemplazar)?;
-        ok(format!("{} ({} archivos, {}, {}s)", self.zip_final.display(), n, crate::archivos::formatear_tamanio(tam), inicio.elapsed().as_secs()));
-        info(format!("SHA-256: {hash}"));
-        self.generados.push(format!("ZIP: {}  {}  SHA-256 {hash}", self.zip_final.display(), crate::archivos::formatear_tamanio(tam)));
+        let archivos = empaquetado::crear_zip(&self.carpeta_trabajo, &tmp)?;
+        cerrar_zip(&tmp, &self.zip_final, reemplazar, archivos, inicio, &mut self.generados)?;
         if !self.plan.contains(&Etapa::Publicar) {
             info("No se publicó en Dropbox: copiá el ZIP a la carpeta de versiones cuando corresponda.");
         }
         Ok(Estado::Hecha)
-    }
-    /// Pregunta si hacer una acción hacia afuera (Dropbox / SVN). En el menú siempre se pregunta (por
-    /// defecto "no"); en consola solo se hace si se pidió expresamente y hay `--si`.
-    fn autorizada(&self, pregunta: &str, pedida_en_consola: bool) -> Result<bool> {
-        if self.opciones.interactivo {
-            return Ok(Confirm::with_theme(&ColorfulTheme::default()).with_prompt(pregunta).default(false).interact()?);
-        }
-        Ok(pedida_en_consola && self.opciones.si)
     }
 
     fn publicar(&mut self) -> Result<Estado> {
@@ -784,42 +676,17 @@ impl Contexto {
             info("Se preguntaría «¿Subir a Dropbox?» (no se copia nada en la simulación).");
             return Ok(Estado::Simulada);
         }
-        if !self.zip_final.is_file() {
-            bail!("No existe el ZIP {}: generalo antes de subirlo", self.zip_final.display());
-        }
-        if !self.autorizada(&format!("¿Subir {} a Dropbox ({})?", self.version.nombre_zip(), carpeta.display()), self.opciones.publicar_ok)? {
-            return Ok(Estado::Omitida(if self.opciones.interactivo { "el usuario no lo subió".into() } else { "en consola requiere --dropbox y --si".into() }));
-        }
-        if !carpeta.is_dir() {
-            bail!("No existe la carpeta de versiones anteriores {}", carpeta.display());
-        }
-        let hash_origen = empaquetado::sha256_archivo(&self.zip_final)?;
-        if destino.exists() {
-            if empaquetado::sha256_archivo(&destino)? == hash_origen {
-                ok("Ese ZIP ya está en Dropbox, idéntico");
-                return Ok(Estado::Omitida("ya publicado, idéntico".into()));
-            }
-            if !self.opciones.reemplazar || !self.confirmar(&format!("{} ya existe con otro contenido. ¿Reemplazarlo?", destino.display()), false)? {
-                bail!("{} ya existe con otro contenido: no se sobrescribe sin autorización (--reemplazar)", destino.display());
-            }
-            fs::remove_file(&destino)?;
-        }
-        let (copiado, _) = crate::archivos::copiar_con_progreso(&self.zip_final, &carpeta)?;
-        if empaquetado::sha256_archivo(&copiado)? != hash_origen {
-            bail!("La copia en {} no coincide con el ZIP generado (SHA-256 distinto)", copiado.display());
-        }
-        ok(format!("Subido a {} (SHA-256 verificado); Dropbox lo sincroniza solo", copiado.display()));
-        self.generados.push(format!("Dropbox: {}", copiado.display()));
-        // Dropbox queda solo con la versión nueva: la anterior pasa a la carpeta local de respaldo (una sola)
-        let viejos: Vec<PathBuf> = version::listar_zips(&carpeta)?.into_iter().filter(|z| z.0 < self.version).map(|z| z.1).collect();
-        if !viejos.is_empty() {
-            if self.confirmar(&empaquetado::pregunta_archivar(&viejos, &self.cfg.anteriores, self.cfg.conservar_anterior), true)? {
-                for h in empaquetado::archivar_anteriores(&viejos, Path::new(&self.cfg.anteriores), self.cfg.conservar_anterior, |n| version::version_de_nombre_zip(n).is_some())? {
-                    info(h);
-                }
-            }
-        }
-        Ok(Estado::Hecha)
+        let publicacion = Publicacion {
+            version: self.version,
+            zip: &self.zip_final,
+            carpeta: &carpeta,
+            anteriores: &self.cfg.anteriores,
+            conservar_anterior: self.cfg.conservar_anterior,
+            listar_zips: version::listar_zips,
+            version_de_nombre: version::version_de_nombre_zip,
+            archivar_si_identico: false,
+        };
+        publicar_zip(&self.opciones, &publicacion, &mut self.generados)
     }
 
     /// Archivos que lleva el commit: AssemblyInfo.cs y los acumulativos de esta versión.
@@ -862,11 +729,7 @@ impl Contexto {
             bail!("AssemblyInfo.cs no tiene la versión {}: no se commitea", self.version);
         }
         let por_defecto = format!("Versión {}.{}.{}", self.version.minor, self.version.build, self.version.revision);
-        let mensaje = match (&self.mensaje_svn, self.opciones.interactivo) {
-            (Some(m), _) => m.clone(),
-            (None, true) => dialoguer::Input::<String>::with_theme(&ColorfulTheme::default()).with_prompt("Mensaje del commit").default(por_defecto).interact_text()?,
-            (None, false) => por_defecto,
-        };
+        let mensaje = self.opciones.mensaje_commit(&self.mensaje_svn, por_defecto)?;
 
         match cliente {
             Cliente::Cli(exe) => {
@@ -894,19 +757,13 @@ impl Contexto {
                     println!("      {} {}", if agregar.iter().any(|a| a.starts_with(r)) { "A (nuevo)" } else { "M" }, r.display());
                 }
                 println!("    Mensaje: {mensaje}");
-                if !self.autorizada("¿Hacer commit SVN de estos archivos?", self.opciones.svn_ok)? {
+                if !self.opciones.autorizada("¿Hacer commit SVN de estos archivos?", self.opciones.svn_ok)? {
                     return Ok(Estado::Omitida(if self.opciones.interactivo { "el usuario no hizo el commit".into() } else { "en consola requiere --svn y --si".into() }));
                 }
                 for a in &agregar {
                     svn::agregar(&exe, &copia, a)?;
                 }
-                let (rev, salida) = svn::commit(&exe, &copia, &rutas, &mensaje)?;
-                match rev {
-                    Some(r) => ok(format!("Commit SVN realizado: revisión {r}")),
-                    None => ok(format!("Commit SVN realizado\n{}", salida.trim())),
-                }
-                self.generados.push(format!("SVN: {}", rev.map_or("commit realizado".to_owned(), |r| format!("revisión {r}"))));
-                Ok(Estado::Hecha)
+                commitear(&exe, &copia, &rutas, &mensaje, &mut self.generados)
             }
             Cliente::Tortoise(exe) => {
                 if !self.opciones.interactivo {
@@ -919,13 +776,11 @@ impl Contexto {
                 if candidatos.iter().skip(1).any(|c| c.is_file()) {
                     rutas.push(self.databases().to_path_buf());
                 }
-                if !self.autorizada("¿Abrir el diálogo de commit de TortoiseSVN con estos archivos?", self.opciones.svn_ok)? {
+                if !self.opciones.autorizada("¿Abrir el diálogo de commit de TortoiseSVN con estos archivos?", self.opciones.svn_ok)? {
                     return Ok(Estado::Omitida("el usuario no hizo el commit".into()));
                 }
                 aviso("En el diálogo, tildá solo AssemblyInfo.cs y los archivos de esta versión (el acumulativo nuevo, «sin versionar»); la lista puede traer otros scripts modificados en paralelo: destildalos.");
-                svn::commit_tortoise(&exe, &rutas, &mensaje)?;
-                aviso("TortoiseSVN se cerró: la herramienta no puede verificar si se hizo el commit; revisalo.");
-                Ok(Estado::Hecha)
+                commitear_con_tortoise(&exe, &rutas, &mensaje)
             }
         }
     }

@@ -22,7 +22,7 @@ serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 toml = "0.8"
 walkdir = "2"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Storage_FileSystem"] }
 winreg = "0.52"
 # Solo deflate (Rust puro): evita compilar código C (lzma/bzip2/zstd)
 zip = { version = "2", default-features = false, features = ["deflate", "deflate64"] }

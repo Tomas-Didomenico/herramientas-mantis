@@ -24,8 +24,9 @@ use anyhow::{bail, Context, Result};
 use console::style;
 use dialoguer::{theme::ColorfulTheme, Input, MultiSelect, Select};
 
-use crate::{aviso, info, ok, titulo};
-use flujo::{Contexto, Etapa, Opciones, SALIDA_FALLA, SALIDA_OK, SALIDA_USO};
+use crate::consola::{aviso, info, ok, titulo};
+use crate::versiones::{Opciones, SALIDA_FALLA, SALIDA_OK, SALIDA_USO};
+use flujo::{Contexto, Etapa};
 use version::Version;
 
 // ── Menú interactivo ────────────────────────────────────────────────────────

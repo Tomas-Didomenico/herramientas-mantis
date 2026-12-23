@@ -142,8 +142,8 @@ pub fn fecha_zip(t: SystemTime) -> Option<zip::DateTime> {
     zip::DateTime::from_date_and_time(u16::try_from(d.year()).ok()?, d.month() as u8, d.day() as u8, d.hour() as u8, d.minute() as u8, d.second() as u8).ok()
 }
 
-/// ZIP plano (sin carpeta raíz) con los archivos del primer nivel de `carpeta`, conservando sus fechas.
-pub fn crear_zip(carpeta: &Path, zip_destino: &Path) -> Result<()> {
+/// ZIP plano (sin carpeta raíz) con los archivos del primer nivel de `carpeta`, conservando sus fechas. Devuelve la cantidad de archivos.
+pub fn crear_zip(carpeta: &Path, zip_destino: &Path) -> Result<usize> {
     let mut archivos: Vec<PathBuf> = Vec::new();
     for e in fs::read_dir(carpeta)?.flatten() {
         let p = e.path();
@@ -154,6 +154,7 @@ pub fn crear_zip(carpeta: &Path, zip_destino: &Path) -> Result<()> {
     }
     archivos.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
     let mut zw = ZipWriter::new(File::create(zip_destino).with_context(|| format!("No se pudo crear {}", zip_destino.display()))?);
+    let cantidad = archivos.len();
     for p in archivos {
         let nombre = p.file_name().unwrap().to_string_lossy().into_owned();
         let mut op = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -165,7 +166,7 @@ pub fn crear_zip(carpeta: &Path, zip_destino: &Path) -> Result<()> {
         io::copy(&mut f, &mut zw)?;
     }
     zw.finish()?.flush()?;
-    Ok(())
+    Ok(cantidad)
 }
 
 /// Lee todo el ZIP (descomprime cada entrada) para comprobar su integridad. Devuelve la cantidad de archivos.

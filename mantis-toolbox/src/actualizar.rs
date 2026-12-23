@@ -134,6 +134,11 @@ pub enum ResultadoScript {
     Actualizada { antes: i64, despues: Option<i64> },
 }
 
+/// La base quedó (al menos) en la versión del script.
+pub fn version_alcanzada(despues: Option<i64>, script: &Script) -> bool {
+    despues.is_some_and(|v| v >= script.version as i64)
+}
+
 /// Ejecuta `script` sobre `base` con barra de progreso por lote, salvo que la base ya esté al día.
 pub async fn ejecutar_script(
     servidor: &Conexion,
@@ -247,4 +252,52 @@ SELECT @n;
         .await
         .map_err(sql::explicar_error)?;
     Ok(fila.and_then(|f| f.try_get::<i32, _>(0).ok().flatten()).unwrap_or(0) as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn separa_por_go_y_guarda_la_linea_de_cada_lote() {
+        let lotes = separar_lotes("select 1\r\nGO\r\n\r\n  go  \nselect 'GO'\n-- go\nselect 2\nGo\n");
+        assert_eq!(lotes, vec![(1, "select 1\n".to_owned()), (5, "select 'GO'\n-- go\nselect 2\n".to_owned())]);
+        assert_eq!(separar_lotes("select 1").len(), 1); // sin GO final
+        assert!(separar_lotes("GO\n\nGO\n").is_empty());
+    }
+
+    #[test]
+    fn lee_utf8_con_bom_y_ansi() {
+        let t = tempfile::tempdir().unwrap();
+        let f = t.path().join("a.sql");
+        for bytes in [&b"\xEF\xBB\xBFa\xC3\xB1o"[..], b"a\xC3\xB1o", b"a\xF1o"] {
+            fs::write(&f, bytes).unwrap();
+            assert_eq!(leer_script(&f).unwrap(), "año");
+        }
+    }
+
+    #[test]
+    fn elige_la_carpeta_mas_alta_que_tenga_el_acumulado() {
+        let t = tempfile::tempdir().unwrap();
+        for (carpeta, archivo) in [
+            ("Actualizacion_999", "Actualizacion.sql"),
+            ("Actualizacion_2062", "Actualizacion.sql"),
+            ("Actualizacion_2063", "Actualizacion_2063.sql"), // solo el incremental
+            ("Actualizacion_vieja", "Actualizacion.sql"),
+            ("ActualizacionComun_0059", "ActualizacionComun.sql"),
+        ] {
+            fs::create_dir_all(t.path().join(carpeta)).unwrap();
+            fs::write(t.path().join(carpeta).join(archivo), "x").unwrap();
+        }
+        assert_eq!(ultimo_script(t.path(), TipoScript::ContAgro).unwrap().unwrap().version, 2062);
+        assert_eq!(ultimo_script(t.path(), TipoScript::Comun).unwrap().unwrap().version, 59);
+        assert!(ultimo_script(&t.path().join("no existe"), TipoScript::Comun).is_err());
+    }
+
+    #[test]
+    fn detecta_si_la_base_no_llego_a_la_version() {
+        let s = Script { ruta: PathBuf::new(), version: 2063 };
+        assert!(version_alcanzada(Some(2063), &s) && version_alcanzada(Some(2064), &s));
+        assert!(!version_alcanzada(Some(2062), &s) && !version_alcanzada(None, &s));
+    }
 }

@@ -11,7 +11,10 @@ Herramienta en Rust (`mantis-toolbox/`) para:
   - Bases desde una carpeta local: se marcan uno o varios backups de la lista (con espacio); por el nombre del archivo detecta si es Comun o ContAgro, el cliente y el número de ContAgro.
   - Reconoce backups `.zip`, `.bck`, `.bak` y sin extensión, con fecha opcional al principio o al final (por ejemplo, `20261127_041121_Mantis_Contagro_0170_0004`).
   - Reconoce también el backup completo que genera Mantis (`<Razón social>_NNNN__Bck_AAAAMMDD_HHMMSS.zip`), que trae varias bases adentro: se elige si restaurar todas (por defecto) o una sola.
-- **Actualizar bases** con el último script acumulado de `MantisNet.Databases`: todas las bases del servidor, todas las de un cliente o una sola. Saltea las que ya están al día y recrea las vistas de la Comun en las ContAgro.
+  - Si se restauran varias y una falla, sigue con las demás y al final informa cuáles fallaron (código de salida 1).
+  - Antes de copiar o descomprimir controla que haya espacio en el disco.
+  - **Liberar espacio** (o `--limpiar`): borra de la carpeta de backups los que ya están descomprimidos y cuyo ZIP sigue al lado, después de comprobar que el ZIP trae el mismo contenido. Los ZIP nunca se borran.
+- **Actualizar bases** con el último script acumulado de `MantisNet.Databases`: todas las bases del servidor, todas las de un cliente o una sola. Saltea las que ya están al día y recrea las vistas de la Comun en las ContAgro. Si el script termina pero la base no llega a la versión esperada, lo informa como error.
 - **Configuración** (`MantisToolbox.toml` junto al exe): rutas, servidor SQL y autenticación Windows o SQL (contraseña cifrada con DPAPI).
 
 El detalle de uso, menús y parámetros está en [README.txt](README.txt).
@@ -94,6 +97,7 @@ Requiere Rust (toolchain MSVC) en Windows x64.
 cd mantis-toolbox
 cargo build --release
 cargo test --release
+cargo test --release -- --ignored   # restauración real: crea y borra una base propia en .\MANTIS2019 (o MANTIS_SQL_SERVER)
 ```
 
 El ejecutable queda en `mantis-toolbox\target\release\MantisToolbox.exe`. Es portable: enlaza el runtime de C de forma estática, así que no necesita el Visual C++ Redistributable.

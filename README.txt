@@ -32,7 +32,7 @@ A2) Bases desde la carpeta local
    1. Busca en esa carpeta (y subcarpetas) los backups sin extensión o .zip/.bck/.bak con nombre de Mantis y los lista:
         Cliente 0047  ContAgro 2   23/11/2026 00:00   9.75 MiB  0047\Mantis_ContAgro_0047_0002_20261123_000002.zip
       Se marcan uno o varios con espacio y Enter confirma (Esc vuelve al menú). Se restauran de a una, por cliente y la Comun primero,
-      cada una con su confirmación. No se pueden marcar dos backups de la misma base.
+      cada una con su confirmación; si una falla, sigue con las demás y lo informa al final. No se pueden marcar dos backups de la misma base.
    2. Por el nombre sabe a qué base va:
         ...Mantis_Comun_NNNN...        → Mantis_Comun_NNNN
         ...Mantis_ContAgro_NNNN_EEEE... → Mantis_ContAgro_NNNN_EEEE  (EEEE = número de ContAgro)
@@ -52,6 +52,10 @@ A2) Bases desde la carpeta local
       Siempre (actualice o no) recrea las vistas: si es una Comun, en las ContAgro de ese cliente;
       si es una ContAgro, sus vistas de la Comun.
 
+A3) Liberar espacio
+   Lista los backups ya descomprimidos de C:\Bases Clientes cuyo ZIP sigue al lado y, si confirmás, los borra.
+   Antes de borrar cada uno comprueba que el ZIP esté sano y traiga el mismo contenido. Los ZIP y los backups sin ZIP se conservan.
+
 B) Actualizar bases del servidor (submenú)
    Siempre muestra las bases elegidas con su versión actual y la objetivo (ej: v1995 → v2043 / v59 al día),
    pide confirmación, actualiza (Comun primero) y saltea las que ya están al día. Recrea las vistas de la
@@ -69,6 +73,7 @@ Actualización
    Usa el último ActualizacionComun.sql (para la Comun) y el último Actualizacion.sql (para la ContAgro) de
    C:\mantis\desarrollo\MantisNet.Databases: la carpeta de número más alto que tenga el script acumulado.
    Si la base ya está en esa versión o una mayor (GEN_VERSIONCOMUN / Gen_Version), se saltea.
+   Si el script termina pero la base no llegó a esa versión, se informa como error.
    Si un script falla se informa archivo, lote y línea del error y se sigue con las demás bases.
 
 Configuración (opción 5 del menú, o MantisToolbox.exe --config)
@@ -105,6 +110,7 @@ Configuración (opción 5 del menú, o MantisToolbox.exe --config)
 Opciones:
   --config           abre la configuración
   --listar           lista las bases del servidor con su versión (no modifica nada)
+  --limpiar          A3: libera espacio en la carpeta de backups (sin terminal y sin --si solo muestra la lista)
   --cliente N        A1 sin preguntar el cliente (varios separados por coma: --cliente 21,47)
   --restaurar-local  A2: marcar backups de la carpeta de bases locales
   --archivo RUTA     A2 con ese archivo (Comun o ContAgro según el nombre)
