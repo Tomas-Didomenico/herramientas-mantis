@@ -190,8 +190,10 @@ mod tests {
         let carpeta = PathBuf::from(crate::config::ConfigWinforms::default().versiones_anteriores);
         let Some((v, ruta)) = listar_zips(&carpeta).ok().and_then(|z| z.last().cloned()) else { return };
         let mut zip = zip::ZipArchive::new(std::fs::File::open(ruta).unwrap()).unwrap();
+        // El ZIP puede traer todo dentro de una carpeta
+        let nombre = zip.file_names().find(|n| n.rsplit(['/', '\\']).next() == Some("Mantis.exe")).unwrap().to_owned();
         let mut exe = Vec::new();
-        zip.by_name("Mantis.exe").unwrap().read_to_end(&mut exe).unwrap();
+        zip.by_name(&nombre).unwrap().read_to_end(&mut exe).unwrap();
         assert_eq!(file_version_de_pe(&exe), Some(v));
     }
 }

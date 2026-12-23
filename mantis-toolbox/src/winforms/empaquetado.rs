@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::{bail, Context, Result};
@@ -23,8 +23,22 @@ pub fn sha256_archivo(ruta: &Path) -> Result<String> {
     Ok(h.finalize().iter().map(|x| format!("{x:02x}")).collect())
 }
 
+/// Carpeta que envuelve a todos los archivos del ZIP, si hay una (pasa al comprimir la carpeta de la
+/// versión en lugar de su contenido). El paquete es plano, así que esa carpeta se ignora.
+fn carpeta_envolvente<'a>(nombres: impl Iterator<Item = &'a str>) -> Option<String> {
+    let mut raiz: Option<&str> = None;
+    for n in nombres.filter(|n| !n.ends_with(['/', '\\'])) {
+        let (primera, _) = n.split_once(['/', '\\'])?; // un archivo suelto en la raíz: no hay envolvente
+        if raiz.is_some_and(|r| r != primera) {
+            return None;
+        }
+        raiz = Some(primera);
+    }
+    raiz.filter(|r| !matches!(*r, "" | "." | "..")).map(str::to_owned)
+}
+
 /// Extrae el ZIP en `destino` (que no debe existir o debe estar vacía). Rechaza cualquier entrada cuya
-/// ruta salga de la carpeta (`..`, rutas absolutas, unidades). Devuelve la cantidad de archivos.
+/// ruta salga de la carpeta (`..`, rutas absolutas, unidades). Si todo viene dentro de una única carpeta, la quita. Devuelve la cantidad de archivos.
 pub fn extraer_zip_seguro(zip_path: &Path, destino: &Path) -> Result<usize> {
     if destino.exists() && fs::read_dir(destino)?.next().is_some() {
         bail!("La carpeta de trabajo {} ya existe y no está vacía", destino.display());
@@ -33,12 +47,20 @@ pub fn extraer_zip_seguro(zip_path: &Path, destino: &Path) -> Result<usize> {
     let raiz = destino;
     let mut zip = ZipArchive::new(BufReader::new(File::open(zip_path).with_context(|| format!("No se pudo abrir {}", zip_path.display()))?))
         .with_context(|| format!("{} no es un zip válido", zip_path.display()))?;
+    let envolvente = carpeta_envolvente(zip.file_names());
     let mut n = 0;
     for i in 0..zip.len() {
         let mut e = zip.by_index(i)?;
-        let Some(rel) = e.enclosed_name() else {
+        let Some(mut rel) = e.enclosed_name() else {
             bail!("El zip contiene una ruta insegura: '{}'", e.name());
         };
+        if let Some(interna) = envolvente.as_ref().and_then(|c| rel.strip_prefix(c).ok()) {
+            rel = interna.to_path_buf();
+        }
+        // Se controla después de quitar la carpeta: 'a/../x' no debe terminar afuera
+        if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
+            bail!("El zip contiene una ruta insegura: '{}'", e.name());
+        }
         let salida = raiz.join(&rel);
         if !salida.starts_with(raiz) {
             bail!("El zip intenta escribir fuera de la carpeta de destino: '{}'", e.name());
@@ -74,16 +96,21 @@ pub fn hashes_carpeta(carpeta: &Path) -> Result<BTreeMap<String, String>> {
     Ok(m)
 }
 
-/// Hash de cada archivo del ZIP (en memoria, de a uno).
+/// Hash de cada archivo del ZIP (en memoria, de a uno), sin la carpeta envolvente si la hay.
 pub fn hashes_zip(zip_path: &Path) -> Result<BTreeMap<String, String>> {
     let mut zip = ZipArchive::new(BufReader::new(File::open(zip_path)?))?;
+    let envolvente = carpeta_envolvente(zip.file_names());
     let mut m = BTreeMap::new();
     for i in 0..zip.len() {
         let mut e = zip.by_index(i)?;
         if e.is_file() {
             let mut h = Sha256::new();
             io::copy(&mut e, &mut h)?;
-            m.insert(e.name().to_owned(), h.finalize().iter().map(|x| format!("{x:02x}")).collect());
+            let nombre = match &envolvente {
+                Some(c) => e.name()[c.len() + 1..].to_owned(),
+                None => e.name().to_owned(),
+            };
+            m.insert(nombre, h.finalize().iter().map(|x| format!("{x:02x}")).collect());
         }
     }
     Ok(m)
@@ -296,6 +323,32 @@ mod tests {
         assert_eq!((c.nuevos, c.modificados, c.conservados, c.eliminados), (vec!["c.dll".into()], vec!["b.dll".into()], vec!["a.dll".into()], vec![]));
         assert!(mover_zip(&nuevo, &base, false).is_err());
         assert_eq!(sha256_bytes(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn ignora_la_carpeta_que_envuelve_todo_el_zip() {
+        let t = tempfile::tempdir().unwrap();
+        let base = t.path().join("Version 59.2062.1.zip");
+        let mut zw = ZipWriter::new(File::create(&base).unwrap());
+        zw.add_directory("Version 59.2062.1/", SimpleFileOptions::default()).unwrap();
+        for n in ["a.dll", "b.dll"] {
+            zw.start_file(format!("Version 59.2062.1/{n}"), SimpleFileOptions::default()).unwrap();
+            zw.write_all(n.as_bytes()).unwrap();
+        }
+        zw.finish().unwrap();
+        let carpeta = t.path().join("v");
+        assert_eq!(extraer_zip_seguro(&base, &carpeta).unwrap(), 2);
+        assert!(carpeta.join("a.dll").is_file() && !carpeta.join("Version 59.2062.1").exists());
+        assert_eq!(hashes_zip(&base).unwrap(), hashes_carpeta(&carpeta).unwrap());
+
+        // Con un archivo suelto o más de una carpeta no hay envolvente
+        assert_eq!(carpeta_envolvente(["v/a", "b"].into_iter()), None);
+        assert_eq!(carpeta_envolvente(["v/a", "w/b"].into_iter()), None);
+        // Quitar la carpeta no habilita a escapar del destino
+        let malo = t.path().join("malo.zip");
+        zip_de_prueba(&malo, &[("v/../fuera.txt", b"x")]);
+        let _ = extraer_zip_seguro(&malo, &t.path().join("dest"));
+        assert!(!t.path().join("fuera.txt").exists());
     }
 
     #[test]
