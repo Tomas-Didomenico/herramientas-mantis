@@ -12,18 +12,19 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::Local;
 use console::style;
-use dialoguer::{theme::ColorfulTheme, Confirm};
 use indicatif::ProgressBar;
 
 use crate::actualizar::TipoScript;
 use crate::config::ConfigWeb;
+use crate::versiones::{
+    cerrar_zip, commitear, commitear_con_tortoise, correr_etapas, escribir_con_respaldo, fallo_hasta, mostrar_resumen, publicar_zip, restaurar_original, Estado,
+    Opciones, Publicacion, Resultados, ValidacionFallida, SALIDA_OK, SALIDA_USO,
+};
 use crate::web::{proyecto, validacion};
 use crate::winforms::acumulativo as acum;
-use crate::winforms::empaquetado;
-use crate::winforms::flujo::{Estado, Opciones, ValidacionFallida, SALIDA_FALLA, SALIDA_OK, SALIDA_USO, SALIDA_VALIDACION};
 use crate::winforms::svn::{self, Cliente, Estado as EstadoSvn};
 use crate::winforms::version::Version;
-use crate::{aviso, info, ok, titulo};
+use crate::consola::{aviso, info, ok, titulo};
 
 /// Versión mayor del SDK de .NET con la que se compila MantisWeb.
 const DOTNET_MAYOR: u32 = 9;
@@ -170,7 +171,7 @@ pub struct Contexto {
     pub zip_final: PathBuf,
     csproj_original: Option<Vec<u8>>,
     plan: Vec<Etapa>,
-    resultados: Vec<(Etapa, String, Duration)>,
+    resultados: Resultados<Etapa>,
     generados: Vec<String>,
     pub mensaje_svn: Option<String>,
 }
@@ -201,24 +202,6 @@ impl Contexto {
         let json = format!("{{\n  \"sdk\": {{\n    \"version\": \"{sdk}\",\n    \"rollForward\": \"disable\"\n  }}\n}}\n");
         fs::write(dir.join("global.json"), json).with_context(|| format!("No se pudo escribir el global.json en {}", dir.display()))?;
         Ok(dir)
-    }
-
-    fn confirmar(&self, pregunta: &str, defecto: bool) -> Result<bool> {
-        if self.opciones.dry_run || (self.opciones.si && !self.opciones.interactivo) {
-            return Ok(true);
-        }
-        if self.opciones.interactivo {
-            return Ok(Confirm::with_theme(&ColorfulTheme::default()).with_prompt(pregunta).default(defecto).interact()?);
-        }
-        bail!("{pregunta} — requiere confirmación (usá --si)")
-    }
-
-    /// Acciones hacia afuera (Dropbox / SVN): en el menú se pregunta (por defecto no); en consola, solo con el flag y `--si`.
-    fn autorizada(&self, pregunta: &str, pedida_en_consola: bool) -> Result<bool> {
-        if self.opciones.interactivo {
-            return Ok(Confirm::with_theme(&ColorfulTheme::default()).with_prompt(pregunta).default(false).interact()?);
-        }
-        Ok(pedida_en_consola && self.opciones.si)
     }
 
     fn zip_anterior(&self) -> Option<PathBuf> {
@@ -255,7 +238,7 @@ impl Contexto {
         info(format!("Etapas: {}", orden.iter().map(|e| e.clave()).collect::<Vec<_>>().join(" → ")));
         self.plan = orden.clone();
         if !self.opciones.dry_run {
-            match self.confirmar(&format!("¿Armar Mantis Web {} con estas etapas?", self.version), true) {
+            match self.opciones.confirmar(&format!("¿Armar Mantis Web {} con estas etapas?", self.version), true) {
                 Ok(true) => {}
                 Ok(false) => {
                     aviso("Cancelado.");
@@ -267,29 +250,12 @@ impl Contexto {
                 }
             }
         }
-        let mut codigo = SALIDA_OK;
-        for e in orden {
-            titulo(e.nombre());
-            let t = Instant::now();
-            match self.ejecutar_etapa(e) {
-                Ok(estado) => {
-                    let txt = match estado {
-                        Estado::Hecha => "hecha".to_owned(),
-                        Estado::Simulada => "simulada".to_owned(),
-                        Estado::Omitida(m) => format!("omitida ({m})"),
-                    };
-                    self.resultados.push((e, txt, t.elapsed()));
-                }
-                Err(err) => {
-                    println!("  {} {}", style("✖").red().bold(), style(format!("{err:#}")).red());
-                    codigo = if err.downcast_ref::<ValidacionFallida>().is_some() { SALIDA_VALIDACION } else { SALIDA_FALLA };
-                    self.resultados.push((e, "FALLÓ".into(), t.elapsed()));
-                    break;
-                }
+        let (resultados, codigo) = correr_etapas(orden, Etapa::nombre, |e| self.ejecutar_etapa(e));
+        self.resultados = resultados;
+        if fallo_hasta(&self.resultados, Etapa::Zip) {
+            if let Some(original) = self.csproj_original.take() {
+                restaurar_original(self.csproj(), original);
             }
-        }
-        if self.resultados.last().map_or(false, |(e, r, _)| r == "FALLÓ" && *e <= Etapa::Zip) {
-            self.restaurar_csproj();
         }
         if codigo != SALIDA_OK {
             aviso("Se detuvieron las etapas siguientes.");
@@ -299,27 +265,10 @@ impl Contexto {
     }
 
     fn resumen(&self, total: Duration, codigo: i32) {
-        titulo("Resumen");
-        for (e, r, d) in &self.resultados {
-            let marca = if r == "FALLÓ" { style("✖").red().bold() } else { style("✔").green().bold() };
-            println!("  {marca} {:<52} {r} ({}s)", e.nombre(), d.as_secs());
-        }
-        for g in &self.generados {
-            info(g);
-        }
-        info(format!("Tiempo total: {}", crate::humano(total.as_secs())));
+        mostrar_resumen(&self.resultados, Etapa::nombre, &self.generados, total);
         let commiteado = self.resultados.iter().any(|(e, r, _)| *e == Etapa::Svn && r == "hecha");
         if codigo == SALIDA_OK && !self.opciones.dry_run && self.csproj_original.is_some() && !commiteado {
             info("MantisWeb.csproj quedó modificado (no se hizo commit): revisalo y commitealo cuando corresponda.");
-        }
-    }
-
-    fn restaurar_csproj(&mut self) {
-        if let Some(orig) = self.csproj_original.take() {
-            match fs::write(self.csproj(), orig) {
-                Ok(()) => info("MantisWeb.csproj restaurado a su contenido original."),
-                Err(e) => aviso(format!("No se pudo restaurar MantisWeb.csproj: {e}")),
-            }
         }
     }
 
@@ -443,17 +392,11 @@ impl Contexto {
         if self.opciones.dry_run {
             return Ok(Estado::Simulada);
         }
-        if !self.confirmar("¿Modificar MantisWeb.csproj?", true)? {
+        if !self.opciones.confirmar("¿Modificar MantisWeb.csproj?", true)? {
             bail!("Cancelado por el usuario: el csproj no se modificó");
         }
-        let respaldo = std::env::temp_dir().join("MantisToolbox");
-        fs::create_dir_all(&respaldo)?;
-        let copia = respaldo.join(format!("MantisWeb.csproj.{}.bak", Local::now().format("%Y%m%d_%H%M%S")));
-        fs::write(&copia, &original).with_context(|| format!("No se pudo guardar el respaldo {}", copia.display()))?;
-        info(format!("Respaldo: {}", copia.display()));
-        fs::write(&ruta, &nuevo).with_context(|| format!("No se pudo escribir {}", ruta.display()))?;
+        escribir_con_respaldo(&ruta, &original, &nuevo)?;
         self.csproj_original = Some(original);
-        ok("MantisWeb.csproj actualizado");
         Ok(Estado::Hecha)
     }
 
@@ -468,7 +411,7 @@ impl Contexto {
         }
         if fs::read_dir(&self.carpeta_trabajo).map_or(false, |mut d| d.next().is_some()) {
             let hay_permiso = self.opciones.interactivo || self.opciones.reemplazar;
-            if !hay_permiso || !self.confirmar(&format!("{} ya existe. ¿Borrarla y volver a publicar?", self.carpeta_trabajo.display()), true)? {
+            if !hay_permiso || !self.opciones.confirmar(&format!("{} ya existe. ¿Borrarla y volver a publicar?", self.carpeta_trabajo.display()), true)? {
                 bail!("{} ya existe: no se pisa sin autorización (--reemplazar)", self.carpeta_trabajo.display());
             }
             fs::remove_dir_all(&self.carpeta_trabajo).with_context(|| format!("No se pudo borrar {}", self.carpeta_trabajo.display()))?;
@@ -483,7 +426,7 @@ impl Contexto {
         let dir = self.dir_dotnet()?;
         let t = Instant::now();
         self.correr("dotnet", &args, &dir, &log, "dotnet publish (compila Vue, FormatMigrator y descarga Chromium)…")?;
-        ok(format!("Publicado en {} ({})", self.carpeta_trabajo.display(), crate::humano(t.elapsed().as_secs())));
+        ok(format!("Publicado en {} ({})", self.carpeta_trabajo.display(), crate::consola::humano(t.elapsed().as_secs())));
         info(format!("Log: {}", log.display()));
         self.generados.push(format!("Log de publicación: {}", log.display()));
         Ok(Estado::Hecha)
@@ -518,28 +461,14 @@ impl Contexto {
         if !inf.ok() {
             return Err(anyhow!(ValidacionFallida(format!("No se genera el ZIP: validación con errores:\n    - {}", inf.errores.join("\n    - ")))));
         }
-        let mut reemplazar = false;
-        if self.zip_final.exists() {
-            if !(self.opciones.interactivo || self.opciones.reemplazar) || !self.confirmar(&format!("{} ya existe. ¿Reemplazarlo?", self.zip_final.display()), false)? {
-                bail!("{} ya existe: no se sobrescribe sin autorización (--reemplazar)", self.zip_final.display());
-            }
-            reemplazar = true;
-        }
+        let reemplazar = self.opciones.reemplazo_autorizado(&self.zip_final)?;
         let tmp = Path::new(&self.cfg.destino).join(format!("{}.parcial", proyecto::nombre_zip(self.version)));
         let _ = fs::remove_file(&tmp);
         let inicio = Instant::now();
         let archivos = proyecto::crear_zip(&self.carpeta_trabajo, &tmp, self.cfg.nivel_zip).inspect_err(|_| {
             let _ = fs::remove_file(&tmp);
         })?;
-        empaquetado::probar_zip(&tmp).inspect_err(|_| {
-            let _ = fs::remove_file(&tmp);
-        })?;
-        let hash = empaquetado::sha256_archivo(&tmp)?;
-        let tam = fs::metadata(&tmp)?.len();
-        empaquetado::mover_zip(&tmp, &self.zip_final, reemplazar)?;
-        ok(format!("{} ({} archivos, {}, {})", self.zip_final.display(), archivos, crate::archivos::formatear_tamanio(tam), crate::humano(inicio.elapsed().as_secs())));
-        info(format!("SHA-256: {hash}"));
-        self.generados.push(format!("ZIP: {}  {}  SHA-256 {hash}", self.zip_final.display(), crate::archivos::formatear_tamanio(tam)));
+        cerrar_zip(&tmp, &self.zip_final, reemplazar, archivos, inicio, &mut self.generados)?;
         if !self.plan.contains(&Etapa::Dropbox) {
             info("No se publicó en Dropbox: copiá el ZIP a la carpeta de Mantis Web cuando corresponda.");
         }
@@ -554,43 +483,17 @@ impl Contexto {
             info("Se preguntaría «¿Subir a Dropbox?»; luego la versión anterior pasaría a la carpeta de respaldo (una sola).");
             return Ok(Estado::Simulada);
         }
-        if !self.zip_final.is_file() {
-            bail!("No existe el ZIP {}: generalo antes de subirlo", self.zip_final.display());
-        }
-        if !self.autorizada(&format!("¿Subir {} a Dropbox ({})?", proyecto::nombre_zip(self.version), carpeta.display()), self.opciones.publicar_ok)? {
-            return Ok(Estado::Omitida(if self.opciones.interactivo { "el usuario no lo subió".into() } else { "en consola requiere --dropbox y --si".into() }));
-        }
-        if !carpeta.is_dir() {
-            bail!("No existe la carpeta de Dropbox de Mantis Web {}", carpeta.display());
-        }
-        let hash = empaquetado::sha256_archivo(&self.zip_final)?;
-        if destino.exists() {
-            if empaquetado::sha256_archivo(&destino)? == hash {
-                ok("Ese ZIP ya está en Dropbox, idéntico");
-            } else if !self.opciones.reemplazar || !self.confirmar(&format!("{} ya existe con otro contenido. ¿Reemplazarlo?", destino.display()), false)? {
-                bail!("{} ya existe con otro contenido: no se sobrescribe sin autorización (--reemplazar)", destino.display());
-            } else {
-                fs::remove_file(&destino)?;
-            }
-        }
-        if !destino.exists() {
-            let (copiado, _) = crate::archivos::copiar_con_progreso(&self.zip_final, &carpeta)?;
-            if empaquetado::sha256_archivo(&copiado)? != hash {
-                bail!("La copia en {} no coincide con el ZIP generado (SHA-256 distinto)", copiado.display());
-            }
-            ok(format!("Subido a {} (SHA-256 verificado); Dropbox lo sincroniza solo", copiado.display()));
-        }
-        self.generados.push(format!("Dropbox: {}", destino.display()));
-        // Dropbox queda solo con la versión nueva: la anterior pasa a la carpeta local de respaldo (una sola)
-        let viejos: Vec<PathBuf> = proyecto::listar_zips(&carpeta)?.into_iter().filter(|z| z.0 < self.version).map(|z| z.1).collect();
-        if !viejos.is_empty() {
-            if self.confirmar(&empaquetado::pregunta_archivar(&viejos, &self.cfg.anteriores, self.cfg.conservar_anterior), true)? {
-                for h in empaquetado::archivar_anteriores(&viejos, Path::new(&self.cfg.anteriores), self.cfg.conservar_anterior, |n| proyecto::version_de_nombre_zip(n).is_some())? {
-                    info(h);
-                }
-            }
-        }
-        Ok(Estado::Hecha)
+        let publicacion = Publicacion {
+            version: self.version,
+            zip: &self.zip_final,
+            carpeta: &carpeta,
+            anteriores: &self.cfg.anteriores,
+            conservar_anterior: self.cfg.conservar_anterior,
+            listar_zips: proyecto::listar_zips,
+            version_de_nombre: proyecto::version_de_nombre_zip,
+            archivar_si_identico: true,
+        };
+        publicar_zip(&self.opciones, &publicacion, &mut self.generados)
     }
 
     fn svn(&mut self) -> Result<Estado> {
@@ -607,11 +510,7 @@ impl Contexto {
         if self.version_del_csproj() != Some(self.version) {
             bail!("MantisWeb.csproj no tiene la versión {}: no se commitea", self.version);
         }
-        let mensaje = match (&self.mensaje_svn, self.opciones.interactivo) {
-            (Some(m), _) => m.clone(),
-            (None, true) => dialoguer::Input::<String>::with_theme(&ColorfulTheme::default()).with_prompt("Mensaje del commit").default(format!("Versión Web {}", self.version)).interact_text()?,
-            (None, false) => format!("Versión Web {}", self.version),
-        };
+        let mensaje = self.opciones.mensaje_commit(&self.mensaje_svn, format!("Versión Web {}", self.version))?;
         match cliente {
             Cliente::Cli(exe) => {
                 match svn::estado(&exe, &copia, self.csproj())? {
@@ -621,28 +520,20 @@ impl Contexto {
                     EstadoSvn::Otro(x) => bail!("El csproj está en estado SVN '{x}' (¿conflicto?): resolvelo antes"),
                 }
                 println!("    Se commitea: M {}\n    Mensaje: {mensaje}", self.csproj().display());
-                if !self.autorizada("¿Hacer commit SVN del csproj?", self.opciones.svn_ok)? {
+                if !self.opciones.autorizada("¿Hacer commit SVN del csproj?", self.opciones.svn_ok)? {
                     return Ok(Estado::Omitida(if self.opciones.interactivo { "el usuario no hizo el commit".into() } else { "en consola requiere --svn y --si".into() }));
                 }
-                let (rev, salida) = svn::commit(&exe, &copia, &[self.csproj().to_path_buf()], &mensaje)?;
-                match rev {
-                    Some(r) => ok(format!("Commit SVN realizado: revisión {r}")),
-                    None => ok(format!("Commit SVN realizado\n{}", salida.trim())),
-                }
-                self.generados.push(format!("SVN: {}", rev.map_or("commit realizado".to_owned(), |r| format!("revisión {r}"))));
-                Ok(Estado::Hecha)
+                commitear(&exe, &copia, &[self.csproj().to_path_buf()], &mensaje, &mut self.generados)
             }
             Cliente::Tortoise(exe) => {
                 if !self.opciones.interactivo {
                     aviso("Sin svn.exe el commit abre el diálogo de TortoiseSVN: por consola no se hace; usá el menú o instalá las herramientas de línea de comandos.");
                     return Ok(Estado::Omitida("por consola requiere svn.exe".into()));
                 }
-                if !self.autorizada("¿Abrir el diálogo de commit de TortoiseSVN con el csproj?", true)? {
+                if !self.opciones.autorizada("¿Abrir el diálogo de commit de TortoiseSVN con el csproj?", true)? {
                     return Ok(Estado::Omitida("el usuario no hizo el commit".into()));
                 }
-                svn::commit_tortoise(&exe, &[self.csproj().to_path_buf()], &mensaje)?;
-                aviso("TortoiseSVN se cerró: la herramienta no puede verificar si se hizo el commit; revisalo.");
-                Ok(Estado::Hecha)
+                commitear_con_tortoise(&exe, &[self.csproj().to_path_buf()], &mensaje)
             }
         }
     }
@@ -651,6 +542,7 @@ impl Contexto {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::versiones::SALIDA_FALLA;
 
     #[test]
     fn detecta_un_archivo_solo_en_la_nube() {

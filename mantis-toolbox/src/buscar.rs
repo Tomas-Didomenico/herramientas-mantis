@@ -159,7 +159,7 @@ fn regex_backup() -> &'static Regex {
     })
 }
 
-fn es_candidato_backup(nombre: &str) -> bool {
+pub fn es_candidato_backup(nombre: &str) -> bool {
     let n = nombre.to_ascii_lowercase();
     n.ends_with(".zip")
         || n.ends_with(".bck")

@@ -12,9 +12,9 @@ use anyhow::{bail, Context, Result};
 use console::style;
 use dialoguer::{theme::ColorfulTheme, Input, MultiSelect, Select};
 
-use crate::winforms::flujo::{Opciones, SALIDA_OK, SALIDA_USO};
+use crate::versiones::{Opciones, SALIDA_OK, SALIDA_USO};
 use crate::winforms::version::Version;
-use crate::{aviso, info, titulo};
+use crate::consola::{aviso, info, titulo};
 use flujo::{Contexto, Etapa};
 
 // ── Menú interactivo ────────────────────────────────────────────────────────
@@ -207,7 +207,7 @@ fn cli_interno(args: &[String]) -> Result<i32> {
     let s = flujo::sugerir(&cfg)?;
     if a.sugerir {
         mostrar_deteccion(&s);
-        crate::ok(format!("Versión propuesta: {}", s.propuesta));
+        crate::consola::ok(format!("Versión propuesta: {}", s.propuesta));
         if let Some(alt) = s.alternativa {
             info(format!("Alternativa (incluye el incremental sin acumulativo): {alt}  →  --version {alt}"));
         }
