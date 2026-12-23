@@ -13,6 +13,7 @@ use console::style;
 use dialoguer::{theme::ColorfulTheme, Confirm, Input, Password, Select};
 use serde::{Deserialize, Serialize};
 
+use crate::bases::limpieza::{self, Protegida};
 use crate::sql::{Autenticacion, Conexion};
 
 pub const SERVIDOR_POR_DEFECTO: &str = r".\MANTIS2019";
@@ -369,6 +370,26 @@ impl Config {
     }
 }
 
+/// Carpetas que nunca se borran al vaciar la de backups, aunque `destino` esté mal configurado.
+fn carpetas_protegidas(cfg: &Config) -> Vec<Protegida> {
+    let padre = |r: &str| Path::new(r).parent().map(Path::to_path_buf).unwrap_or_default();
+    let con_contenido = [PathBuf::from(&cfg.dropbox), PathBuf::from(&cfg.scripts), padre(&cfg.winforms.solucion), padre(&cfg.web.proyecto)];
+    let perfil = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default());
+    let solas = [
+        PathBuf::from(&cfg.backups_locales),
+        PathBuf::from(&cfg.winforms.destino),
+        PathBuf::from(&cfg.winforms.anteriores),
+        PathBuf::from(&cfg.web.destino),
+        PathBuf::from(&cfg.web.anteriores),
+        ruta_archivo().parent().map(Path::to_path_buf).unwrap_or_default(),
+        perfil.join("Desktop"),
+        perfil.join("Documents"),
+        perfil.join("Downloads"),
+    ];
+    let proteger = |con_su_contenido| move |ruta| Protegida { ruta, con_su_contenido };
+    con_contenido.into_iter().map(proteger(true)).chain(solas.into_iter().map(proteger(false))).collect()
+}
+
 fn estado_carpeta(ruta: &str) -> String {
     if Path::new(ruta).is_dir() {
         style("✔").green().to_string()
@@ -491,6 +512,7 @@ pub async fn menu_configuracion() -> Result<()> {
             format!("Autenticación SQL ............. {}", cfg.describir_auth()),
             "Armado de versiones Win (rutas)...".to_string(),
             "Probar conexión a SQL Server".to_string(),
+            "Vaciar la carpeta de backups copiados...".to_string(),
             "Restablecer valores por defecto".to_string(),
             if cambios { "Guardar y volver".to_string() } else { "Volver".to_string() },
             "Volver sin guardar".to_string(),
@@ -606,6 +628,11 @@ pub async fn menu_configuracion() -> Result<()> {
                 },
             },
             9 => {
+                if let Err(e) = limpieza::vaciar_carpeta(Path::new(&cfg.destino), &carpetas_protegidas(&cfg)) {
+                    println!("  {} {}", style("✖").red().bold(), style(format!("{e:#}")).red());
+                }
+            }
+            10 => {
                 if Confirm::with_theme(&tema)
                     .with_prompt("¿Restablecer todos los valores por defecto?")
                     .default(false)
@@ -615,7 +642,7 @@ pub async fn menu_configuracion() -> Result<()> {
                     cambios = true;
                 }
             }
-            10 => {
+            11 => {
                 if cambios {
                     // Si la contraseña estaba en texto plano, se guarda cifrada
                     if !cfg.sql.contrasenia.is_empty() && cfg.sql.contrasenia_protegida.is_empty() {
