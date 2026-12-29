@@ -8,9 +8,9 @@
 //! Del nombre se saca: cliente (NNNN), tipo (Comun / ContAgro) y número de ContAgro (EEEE).
 //!
 //! Además está el backup completo que genera Mantis (un "paquete"):
-//!   Talano Hermanos S.R.L._0021__Bck_20261209_111214.zip
+//!   Campo Ejemplo S.R.L._0099__Bck_20261209_111214.zip
 //! que trae adentro varias bases del cliente, cada una con su nombre de siempre
-//! (20261209_111219_Mantis_Comun_0021, 20261209_111214_Mantis_Contagro_0021_0001, ...).
+//! (20261209_111219_Mantis_Comun_0099, 20261209_111214_Mantis_Contagro_0099_0001, ...).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -523,10 +523,10 @@ mod tests {
     #[test]
     fn reconoce_backups_completos_de_mantis() {
         let carpeta = tempfile::tempdir().unwrap();
-        let paquete = carpeta.path().join("Talano Hermanos S.R.L._0021__Bck_20261209_111214.zip");
+        let paquete = carpeta.path().join("Campo Ejemplo S.R.L._0099__Bck_20261209_111214.zip");
         crear_paquete(
             &paquete,
-            &["20261209_111214_Mantis_Contagro_0021_0001", "20261209_111219_Mantis_Comun_0021", "leeme.txt"],
+            &["20261209_111214_Mantis_Contagro_0099_0001", "20261209_111219_Mantis_Comun_0099", "leeme.txt"],
         );
 
         // Carpeta local: el paquete aparece como tal, sin abrirlo, y no como ignorado
@@ -535,31 +535,31 @@ mod tests {
         assert!(e.ignorados.is_empty());
         assert_eq!(e.paquetes.len(), 1);
         let p = &e.paquetes[0];
-        assert_eq!(p.cliente, "0021");
-        assert_eq!(p.empresa, "Talano Hermanos S.R.L.");
+        assert_eq!(p.cliente, "0099");
+        assert_eq!(p.empresa, "Campo Ejemplo S.R.L.");
         assert_eq!(p.fecha.to_string(), "2026-12-09 11:12:14");
 
         // Contenido: Comun primero, cada una apunta a su archivo dentro del zip
         let bases = contenido_paquete(p).unwrap();
         assert_eq!(bases.len(), 2);
-        assert_eq!(bases[0].nombre_base(), "Mantis_Comun_0021");
-        assert_eq!(bases[0].en_zip.as_deref(), Some("20261209_111219_Mantis_Comun_0021"));
-        assert_eq!(bases[1].nombre_base(), "Mantis_ContAgro_0021_0001");
-        assert_eq!(bases[1].en_zip.as_deref(), Some("20261209_111214_Mantis_Contagro_0021_0001"));
+        assert_eq!(bases[0].nombre_base(), "Mantis_Comun_0099");
+        assert_eq!(bases[0].en_zip.as_deref(), Some("20261209_111219_Mantis_Comun_0099"));
+        assert_eq!(bases[1].nombre_base(), "Mantis_ContAgro_0099_0001");
+        assert_eq!(bases[1].en_zip.as_deref(), Some("20261209_111214_Mantis_Contagro_0099_0001"));
         assert!(bases.iter().all(|b| b.ruta == paquete && b.es_zip()));
 
         // --archivo con el paquete
         assert!(matches!(analizar_archivo(&paquete).unwrap(), Archivo::Paquete(_)));
 
         // Dropbox: el paquete más nuevo compite con los backups sueltos por fecha
-        std::fs::write(carpeta.path().join("20261201_000000_Mantis_Comun_0021.bak"), b"viejo").unwrap();
-        let r = buscar_backups(carpeta.path(), "0021").unwrap();
+        std::fs::write(carpeta.path().join("20261201_000000_Mantis_Comun_0099.bak"), b"viejo").unwrap();
+        let r = buscar_backups(carpeta.path(), "0099").unwrap();
         assert!(r.avisos.is_empty());
-        assert_eq!(r.comun.as_ref().unwrap().en_zip.as_deref(), Some("20261209_111219_Mantis_Comun_0021"));
+        assert_eq!(r.comun.as_ref().unwrap().en_zip.as_deref(), Some("20261209_111219_Mantis_Comun_0099"));
         assert_eq!(r.contagros[&1].ruta, paquete);
-        let reciente = carpeta.path().join("20261210_000000_Mantis_Comun_0021.bak");
+        let reciente = carpeta.path().join("20261210_000000_Mantis_Comun_0099.bak");
         std::fs::write(&reciente, b"nuevo").unwrap();
-        let r = buscar_backups(carpeta.path(), "0021").unwrap();
+        let r = buscar_backups(carpeta.path(), "0099").unwrap();
         assert_eq!(r.comun.unwrap().ruta, reciente);
 
         // Un zip cualquiera con "__Bck_" pero de otro cliente no se mezcla
@@ -568,9 +568,9 @@ mod tests {
         // Varios clientes: un solo escaneo de Dropbox y el resumen de cada uno da lo mismo
         std::fs::write(carpeta.path().join("Mantis_ContAgro_0047_0002.bak"), b"x").unwrap();
         let todo = escanear_dropbox(carpeta.path());
-        let r21 = resumir_cliente(&todo, "0021");
-        assert_eq!(r21.comun.unwrap().ruta, reciente);
-        assert_eq!(r21.contagros[&1].ruta, paquete);
+        let r99 = resumir_cliente(&todo, "0099");
+        assert_eq!(r99.comun.unwrap().ruta, reciente);
+        assert_eq!(r99.contagros[&1].ruta, paquete);
         let r47 = resumir_cliente(&todo, "0047");
         assert!(r47.comun.is_none());
         assert_eq!(r47.contagros.keys().copied().collect::<Vec<_>>(), vec![2]);
