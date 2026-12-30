@@ -287,6 +287,24 @@ impl Config {
             self.web.dropbox = web_de(&self.dropbox);
         }
         self.web.databases = self.winforms.databases.clone();
+        self.ubicar_desarrollo();
+    }
+
+    /// La carpeta de desarrollo está en distinto lugar en cada equipo, pero adentro es igual: si la solución o
+    /// el csproj configurados no existen, se toman de la que contiene a `scripts` (MantisNet.Databases).
+    fn ubicar_desarrollo(&mut self) {
+        let Some(desarrollo) = Path::new(&self.scripts).parent() else { return };
+        let solucion = desarrollo.join("Mantis.sln");
+        if !Path::new(&self.winforms.solucion).is_file() && solucion.is_file() {
+            self.winforms.solucion = solucion.to_string_lossy().into_owned();
+            if !Path::new(&self.winforms.build).is_dir() {
+                self.winforms.build = desarrollo.join("build").to_string_lossy().into_owned();
+            }
+        }
+        let proyecto = desarrollo.join(r"MantisWeb8.0\MantisWeb\MantisWeb.csproj");
+        if !Path::new(&self.web.proyecto).is_file() && proyecto.is_file() {
+            self.web.proyecto = proyecto.to_string_lossy().into_owned();
+        }
     }
 
     /// Configuración del armado de versiones Web (misma herencia y variables de entorno que Win).
@@ -544,6 +562,7 @@ pub async fn menu_configuracion() -> Result<()> {
             }
             3 => {
                 cfg.scripts = pedir_carpeta(&tema, "Carpeta MantisNet.Databases", &cfg.scripts, false)?;
+                cfg.aplicar_herencia();
                 cambios = true;
             }
             4 => {
@@ -764,5 +783,37 @@ mod tests {
         let cfg: Config = toml::from_str("[sql]\nautenticacion = \"windows\"\n").unwrap();
         assert_eq!(cfg.destino, DESTINO_POR_DEFECTO);
         assert_eq!(cfg.sql.servidor, SERVIDOR_POR_DEFECTO);
+    }
+
+    #[test]
+    fn ubica_desarrollo_a_partir_de_scripts() {
+        let raiz = env::temp_dir().join(format!("mantis_desarrollo_{}", std::process::id()));
+        let (real, otra) = (raiz.join("mantis.com.ar"), raiz.join("otra"));
+        for d in [&real, &otra] {
+            fs::create_dir_all(d.join("MantisNet.Databases")).unwrap();
+            fs::create_dir_all(d.join(r"MantisWeb8.0\MantisWeb")).unwrap();
+            fs::write(d.join("Mantis.sln"), "").unwrap();
+            fs::write(d.join(r"MantisWeb8.0\MantisWeb\MantisWeb.csproj"), "").unwrap();
+        }
+        let texto = |p: PathBuf| p.to_string_lossy().into_owned();
+        let mut cfg = Config { scripts: texto(real.join("MantisNet.Databases")), ..Config::default() };
+        cfg.winforms.solucion = texto(raiz.join(r"no\Mantis.sln"));
+        cfg.winforms.build = texto(raiz.join(r"no\build"));
+        cfg.web.proyecto = texto(raiz.join(r"no\MantisWeb.csproj"));
+        cfg.aplicar_herencia();
+        assert_eq!(cfg.winforms.solucion, texto(real.join("Mantis.sln")));
+        assert_eq!(cfg.winforms.build, texto(real.join("build")));
+        assert_eq!(cfg.web.proyecto, texto(real.join(r"MantisWeb8.0\MantisWeb\MantisWeb.csproj")));
+
+        // Una ruta configurada que existe no se toca, y si no hay nada en la otra carpeta tampoco
+        cfg.scripts = texto(otra.join("MantisNet.Databases"));
+        cfg.aplicar_herencia();
+        assert_eq!(cfg.winforms.solucion, texto(real.join("Mantis.sln")));
+        assert_eq!(cfg.web.proyecto, texto(real.join(r"MantisWeb8.0\MantisWeb\MantisWeb.csproj")));
+        cfg.web.proyecto = texto(raiz.join("no.csproj"));
+        cfg.scripts = texto(raiz.join(r"vacia\MantisNet.Databases"));
+        cfg.aplicar_herencia();
+        assert_eq!(cfg.web.proyecto, texto(raiz.join("no.csproj")));
+        fs::remove_dir_all(&raiz).unwrap();
     }
 }
