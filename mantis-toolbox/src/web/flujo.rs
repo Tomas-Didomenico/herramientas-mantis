@@ -23,6 +23,7 @@ use crate::versiones::{
 use crate::web::{proyecto, validacion};
 use crate::winforms::acumulativo as acum;
 use crate::winforms::svn::{self, Cliente, Estado as EstadoSvn};
+use crate::winforms::validacion::{SQL_COMUN_DLL, SQL_CONTAGRO_DLL};
 use crate::winforms::version::Version;
 use crate::consola::{aviso, info, ok, titulo};
 
@@ -123,8 +124,6 @@ pub struct Sugerencia {
     pub acumulado_contagro: Option<u32>,
     /// Con los números de los acumulativos ya armados (lo seguro).
     pub propuesta: Version,
-    /// Si hay un incremental posterior al último acumulativo (Win todavía no lo armó): la versión que lo incluiría.
-    pub alternativa: Option<Version>,
     pub avisos: Vec<String>,
 }
 
@@ -139,9 +138,7 @@ pub fn sugerir(cfg: &ConfigWeb) -> Result<Sugerencia> {
     let revision = |m: u32, b: u32| zips.iter().filter(|z| z.0.minor == m && z.0.build == b).map(|z| z.0.revision).max().map_or(1, |r| r + 1);
 
     let (ma, ba) = (acumulado_comun.unwrap_or(0).max(zm), acumulado_contagro.unwrap_or(0).max(zb));
-    let (mi, bi) = (ultimo_comun.unwrap_or(0).max(ma), ultimo_contagro.unwrap_or(0).max(ba));
     let propuesta = Version::nueva(ma, ba, revision(ma, ba));
-    let alternativa = ((mi, bi) != (ma, ba)).then(|| Version::nueva(mi, bi, revision(mi, bi)));
 
     let mut avisos = Vec::new();
     match zips.last() {
@@ -151,14 +148,14 @@ pub fn sugerir(cfg: &ConfigWeb) -> Result<Sugerencia> {
         }
         _ => {}
     }
-    if let Some(a) = alternativa {
+    if ultimo_comun.unwrap_or(0) > ma || ultimo_contagro.unwrap_or(0) > ba {
         avisos.push(format!(
-            "Hay un incremental sin acumulativo (Comun {}, ContAgro {}): Win todavía no armó esa versión. Podés armar {a} igual, o la sub-versión {propuesta}.",
+            "Hay un incremental sin acumulativo (Comun {}, ContAgro {}): Web lleva los acumulativos, así que para incluirlo primero hay que armar esa versión en Win.",
             ultimo_comun.map_or("-".into(), |n| n.to_string()),
             ultimo_contagro.map_or("-".into(), |n| n.to_string())
         ));
     }
-    Ok(Sugerencia { zips, ultimo_comun, ultimo_contagro, acumulado_comun, acumulado_contagro, propuesta, alternativa, avisos })
+    Ok(Sugerencia { zips, ultimo_comun, ultimo_contagro, acumulado_comun, acumulado_contagro, propuesta, avisos })
 }
 
 // ── Contexto ────────────────────────────────────────────────────────────────
@@ -306,7 +303,7 @@ impl Contexto {
         pb.finish_and_clear();
         if !estado.success() {
             let texto = String::from_utf8_lossy(&fs::read(log).unwrap_or_default()).into_owned();
-            let errores: Vec<&str> = texto.lines().filter(|l| l.to_ascii_lowercase().contains("error")).take(12).collect();
+            let errores: Vec<&str> = texto.lines().filter(|l| l.to_ascii_lowercase().contains("error") && !l.contains(": warning ")).take(12).collect();
             bail!("{exe} {} falló (código {:?}). Log: {}\n  {}", args.first().map_or("", String::as_str), estado.code(), log.display(), errores.join("\n  "));
         }
         Ok(())
@@ -322,6 +319,9 @@ impl Contexto {
         let mut problemas = Vec::new();
         if !self.csproj().is_file() {
             problemas.push(format!("No existe {}", self.csproj().display()));
+        }
+        if let Err(e) = self.scripts_de_la_version() {
+            problemas.push(e.to_string());
         }
         match sdk_dotnet_9() {
             Ok(v) => info(format!("dotnet SDK {v} (se fuerza la versión {DOTNET_MAYOR}.x)")),
@@ -400,15 +400,58 @@ impl Contexto {
         Ok(Estado::Hecha)
     }
 
+    /// Los acumulativos de la versión y el lugar donde los toma el csproj: `desarrollo\build`, como `.dll`.
+    fn scripts_de_la_version(&self) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+        let build = self.csproj().ancestors().nth(3).unwrap_or(Path::new(".")).join("build");
+        let mut scripts = Vec::new();
+        for (t, n, dll) in [(TipoScript::Comun, self.version.minor, SQL_COMUN_DLL), (TipoScript::ContAgro, self.version.build, SQL_CONTAGRO_DLL)] {
+            let origen = acum::ruta_acumulado(Path::new(&self.cfg.databases), t, n);
+            let Ok(script) = fs::read(&origen) else {
+                bail!("No existe el acumulado {} {n:04}: {} (actualizá SVN o armá antes esa versión en Win)", acum::nombre_tipo(t), origen.display());
+            };
+            let (errores, _) = acum::validar(&script, t, n);
+            if !errores.is_empty() {
+                bail!("{} no es válido: {}", origen.display(), errores.join("; "));
+            }
+            scripts.push((build.join(dll), script));
+        }
+        Ok(scripts)
+    }
+
+    /// El publish incluye los scripts que haya en `build` y falla si no son los de la versión. Si no lo son, se
+    /// copian los acumulativos que ya armó Win (con respaldo y sin preguntar: `build` es una salida local).
+    fn dejar_scripts_en_build(&self) -> Result<()> {
+        let mut scripts = self.scripts_de_la_version()?;
+        scripts.retain(|(dll, script)| fs::read(dll).map_or(true, |actual| actual != *script));
+        for (dll, _) in &scripts {
+            info(format!("{} → acumulado de la versión {}", dll.display(), self.version));
+        }
+        if self.opciones.dry_run {
+            return Ok(());
+        }
+        for (dll, script) in &scripts {
+            if dll.exists() {
+                escribir_con_respaldo(dll, &fs::read(dll)?, script)?;
+            } else {
+                fs::create_dir_all(dll.parent().unwrap_or(Path::new(".")))?;
+                fs::write(dll, script).with_context(|| format!("No se pudo escribir {}", dll.display()))?;
+            }
+        }
+        ok("Scripts de actualización de la versión en build");
+        Ok(())
+    }
+
     fn publicar(&mut self) -> Result<Estado> {
         let args: Vec<String> = ["publish".to_owned(), self.cfg.proyecto.clone(), "-c".into(), "Release".into(), "-o".into(), self.carpeta_trabajo.display().to_string(), "-nologo".into(), "-v:minimal".into()].to_vec();
         info(format!("dotnet {}", args.join(" ")));
         if self.opciones.dry_run {
+            self.dejar_scripts_en_build()?;
             return Ok(Estado::Simulada);
         }
         if self.version_del_csproj() != Some(self.version) {
             bail!("MantisWeb.csproj no tiene la versión {}: publicar ahora generaría otra versión", self.version);
         }
+        self.dejar_scripts_en_build()?;
         if fs::read_dir(&self.carpeta_trabajo).map_or(false, |mut d| d.next().is_some()) {
             let hay_permiso = self.opciones.interactivo || self.opciones.reemplazar;
             if !hay_permiso || !self.opciones.confirmar(&format!("{} ya existe. ¿Borrarla y volver a publicar?", self.carpeta_trabajo.display()), true)? {
@@ -578,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    fn propone_subversion_y_ofrece_la_alternativa_con_el_incremental_sin_acumulativo() {
+    fn propone_subversion_y_avisa_del_incremental_sin_acumulativo() {
         let t = tempfile::tempdir().unwrap();
         let c = cfg(t.path());
         fs::create_dir_all(&c.dropbox).unwrap();
@@ -592,12 +635,47 @@ mod tests {
         }
         let s = sugerir(&c).unwrap();
         assert_eq!(s.propuesta, Version::nueva(59, 2052, 2));
-        assert!(s.alternativa.is_none());
+        assert!(!s.avisos.iter().any(|a| a.contains("sin acumulativo")));
         // aparece Actualizacion_2053 sin acumulativo: la propuesta segura sigue siendo la sub-versión
         delta(db, TipoScript::ContAgro, 2053, false);
         let s = sugerir(&c).unwrap();
         assert_eq!(s.propuesta, Version::nueva(59, 2052, 2));
-        assert_eq!(s.alternativa, Some(Version::nueva(59, 2053, 1)));
+        assert!(s.avisos.iter().any(|a| a.contains("sin acumulativo")));
+    }
+
+    #[test]
+    fn deja_en_build_los_scripts_de_la_version() {
+        let t = tempfile::tempdir().unwrap();
+        let c = cfg(&t.path().join("desarrollo"));
+        let db = PathBuf::from(&c.databases);
+        let script = |t: TipoScript, n: u32| {
+            let cierre = if t == TipoScript::ContAgro { "\r\nexec sp_UpdateStatistics" } else { "" };
+            let p = acum::ruta_acumulado(&db, t, n);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            let s = format!("CREATE PROCEDURE [AlterTable_{n:04}]\r\nAS\r\nSELECT 1\r\nGO\r\n\r\nexec AlterTable_{n:04}\r\n{cierre}");
+            fs::write(p, &s).unwrap();
+            s.into_bytes()
+        };
+        let (comun, contagro) = (script(TipoScript::Comun, 59), script(TipoScript::ContAgro, 2068));
+        let build = t.path().join("desarrollo/build");
+        let ctx = |v, o| Contexto::nuevo(c.clone(), v, o);
+        let v = Version::nueva(59, 2068, 1);
+
+        ctx(v, Opciones { dry_run: true, ..Default::default() }).dejar_scripts_en_build().unwrap();
+        assert!(!build.exists());
+        ctx(v, Opciones::default()).dejar_scripts_en_build().unwrap();
+        assert_eq!(fs::read(build.join(SQL_COMUN_DLL)).unwrap(), comun);
+        assert_eq!(fs::read(build.join(SQL_CONTAGRO_DLL)).unwrap(), contagro);
+        // Uno viejo se reemplaza solo; en dry-run no se toca
+        fs::write(build.join(SQL_CONTAGRO_DLL), b"viejo").unwrap();
+        ctx(v, Opciones { dry_run: true, ..Default::default() }).dejar_scripts_en_build().unwrap();
+        assert_eq!(fs::read(build.join(SQL_CONTAGRO_DLL)).unwrap(), b"viejo");
+        ctx(v, Opciones::default()).dejar_scripts_en_build().unwrap();
+        assert_eq!(fs::read(build.join(SQL_CONTAGRO_DLL)).unwrap(), contagro);
+        // Sin acumulado, o con uno a medio hacer, no se arma
+        assert!(ctx(Version::nueva(59, 2069, 1), Opciones::default()).scripts_de_la_version().is_err());
+        delta(&db, TipoScript::ContAgro, 2069, true);
+        assert!(ctx(Version::nueva(59, 2069, 1), Opciones::default()).scripts_de_la_version().is_err());
     }
 
     #[test]

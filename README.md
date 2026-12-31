@@ -68,16 +68,16 @@ Pasos: `preparar, versionado, sql-comun, sql-contagro, compilar, binarios, scrip
 
 Menú **Armado de versiones Web**, o `MantisToolbox web ...` por consola. Arma `MantisWeb M.B.R.zip` (ej. `MantisWeb 59.2052.2.zip`) con `dotnet publish -c Release` de `MantisWeb.csproj`, que ya compila Vue, FormatMigrator y el Chromium de Playwright.
 
-1. **Verificar:** `dotnet`, `node` y `npm`; avisa si la copia de trabajo SVN tiene cambios sin commitear (se publica lo que hay en disco).
+1. **Verificar:** `dotnet`, `node` y `npm`; avisa si la copia de trabajo SVN tiene cambios sin commitear (se publica lo que hay en disco); corta si falta el acumulativo de la versión o no es válido.
 2. **Restaurar:** `dotnet restore`; `npm ci` solo si falta `node_modules` o cambió `package-lock.json`.
 3. **Versión:** cambia `<Version>` del csproj (con respaldo y rollback si algo falla).
-4. **Publicar:** `dotnet publish -c Release -o <carpeta de trabajo>`; el log queda en `logs\`.
+4. **Publicar:** deja en `desarrollo\build` los acumulativos de la versión como `ActualizacionComun.dll` y `Actualizacion.dll` (si hay otros, los reemplaza y guarda respaldo), porque el csproj los incluye y falla si no corresponden; después, `dotnet publish -c Release -o <carpeta de trabajo>`; el log queda en `logs\`.
 5. **Validar:** versión de `MantisWeb.dll`, archivos clave (incluye `wwwroot\vue\index.html`) y que no viajen `appsettings.json`, `.pfx`, `.bak` ni `node_modules`.
 6. **ZIP:** deflate (nivel configurable) sin recomprimir lo ya comprimido (`.gz`, `.br`, `.png`…); se prueba la integridad y se calcula el SHA-256.
 7. **Dropbox (opcional):** copia el ZIP a `00B - Actualizacion Mantis Web`, verifica el hash y saca de ahí la versión anterior: queda en `C:\mantis\versiones\anteriores\web` (se guarda **una sola**; con `conservar_anterior = false` se elimina).
 8. **SVN (opcional):** commit del csproj con `svn.exe`.
 
-La versión es `Comun.ContAgro.Revisión`, igual que en Win, pero la **Revisión de Web es independiente** de la de Win (se cuenta con los ZIP `MantisWeb ...` de su carpeta de Dropbox). Web no genera acumulativos: si hay un incremental sin acumulativo (Win todavía no armó esa versión), el menú pregunta si armar la sub-versión o la versión que lo incluye.
+La versión es `Comun.ContAgro.Revisión`, igual que en Win, pero la **Revisión de Web es independiente** de la de Win (se cuenta con los ZIP `MantisWeb ...` de su carpeta de Dropbox). Web no genera acumulativos, pero los lleva: si hay un incremental sin acumulativo, propone la sub-versión, y para incluirlo hay que armar antes esa versión en Win.
 
 ```powershell
 MantisToolbox web --sugerir
