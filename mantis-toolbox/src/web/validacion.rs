@@ -11,12 +11,14 @@ use zip::ZipArchive;
 use crate::winforms::version::{file_version_de_pe, Version};
 
 /// Lo que tiene que haber en un publish de Mantis Web (`wwwroot/vue/index.html` prueba que Vue compiló).
-pub const REQUERIDOS: [&str; 5] = [
+pub const REQUERIDOS: [&str; 7] = [
     "MantisWeb.dll",
     "MantisWeb.exe",
     "web.config",
     "wwwroot/vue/index.html",
     "FormatMigrator/MantisWeb.FormatMigrator.exe",
+    "ScriptsActualizacion/ActualizacionComun.dll",
+    "ScriptsActualizacion/Actualizacion.dll",
 ];
 
 #[derive(Debug, Default)]

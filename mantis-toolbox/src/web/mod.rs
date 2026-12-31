@@ -63,16 +63,8 @@ fn correr_interactivo(seleccion: Vec<Etapa>) -> Result<()> {
     let cfg = crate::config::Config::cargar_web()?;
     let s = flujo::sugerir(&cfg)?;
     mostrar_deteccion(&s);
-    // Si hay un incremental sin acumulativo, se pregunta cuál armar (por defecto, la sub-versión)
-    let mut propuesta = s.propuesta;
-    if let Some(alt) = s.alternativa {
-        let items = [format!("{} (sub-versión, con los acumulativos que ya existen)", s.propuesta), format!("{alt} (incluye el incremental que todavía no tiene acumulativo)")];
-        if Select::with_theme(&tema).with_prompt("Hay un incremental sin acumulativo: ¿qué versión armar?").items(&items).default(0).interact()? == 1 {
-            propuesta = alt;
-        }
-    }
     let version = loop {
-        let texto: String = Input::with_theme(&tema).with_prompt("Versión a generar (Comun.ContAgro.Revisión, ej. 59.2052.2)").default(propuesta.to_string()).interact_text()?;
+        let texto: String = Input::with_theme(&tema).with_prompt("Versión a generar (Comun.ContAgro.Revisión, ej. 59.2052.2)").default(s.propuesta.to_string()).interact_text()?;
         match Version::parsear(&texto) {
             Ok(v) if v.major == crate::winforms::version::MAJOR => break v,
             Ok(_) => aviso("Versión inválida: usá Comun.ContAgro.Revisión (ej. 59.2052.2)."),
@@ -121,7 +113,7 @@ Opciones:
   --destino RUTA  --proyecto RUTA
 
 Códigos de salida: 0 correcto · 1 falló una etapa · 2 uso/confirmación · 3 validación bloqueante.
-Si hay un incremental sin acumulativo, la consola propone la sub-versión; para la otra, usá --version.";
+Si hay un incremental sin acumulativo, se propone la sub-versión: para incluirlo hay que armar antes esa versión en Win.";
 
 #[derive(Debug, Default, PartialEq)]
 struct ArgsCli {
@@ -208,9 +200,6 @@ fn cli_interno(args: &[String]) -> Result<i32> {
     if a.sugerir {
         mostrar_deteccion(&s);
         crate::consola::ok(format!("Versión propuesta: {}", s.propuesta));
-        if let Some(alt) = s.alternativa {
-            info(format!("Alternativa (incluye el incremental sin acumulativo): {alt}  →  --version {alt}"));
-        }
         return Ok(SALIDA_OK);
     }
     for av in &s.avisos {
